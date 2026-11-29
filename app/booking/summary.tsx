@@ -21,7 +21,7 @@ import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { bookingApi, userApi, BookingRequest, generateUUID, DEMO_USER_ID } from '../../src/api/client';
+import { bookingApi, userApi, BookingRequest, generateUUID } from '../../src/api/client';
 import { useCart, PaymentMethod } from '../../src/context/CartContext';
 import { useUserLocation } from '../../src/hooks/useUserLocation';
 import { useWallet } from '../../src/hooks/useWallet';
@@ -67,13 +67,12 @@ function BillRow({ label, value, highlight }: { label: string; value: string; hi
 
 export default function SummaryScreen() {
   const insets = useSafeAreaInsets();
-  const { isAuthenticated, bypassLogin } = useAuth();
+  const { isAuthenticated } = useAuth();
   const { cart, setCoupon, setPaymentMethod, setAddress, clearCart } = useCart();
   const userLoc = useUserLocation();
   const { balance, deductMoney } = useWallet();
 
   const isSubmittingRef = useRef(false);
-  const isRetryRef = useRef(false);
   const idempotencyKeyRef = useRef<string>(generateUUID());
 
   const [couponCode, setCouponCode] = useState(cart.coupon?.code || '');
@@ -245,11 +244,11 @@ export default function SummaryScreen() {
     if (bookingLoading || isSubmittingRef.current) return;
 
     if (!isAuthenticated) {
-      try {
-        await bypassLogin();
-      } catch (loginErr) {
-        console.warn('[BookingSummary] Auto-auth bypass fallback:', loginErr);
-      }
+      Alert.alert('Sign in required', 'Please verify your phone number before placing a booking.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign in', onPress: () => router.push('/(auth)/phone') },
+      ]);
+      return;
     }
 
     if (cart.items.length === 0) {
@@ -333,21 +332,13 @@ export default function SummaryScreen() {
         }
       }
 
-      if (!address) {
-        // Fallback default address in serviceable area so direct booking proceeds smoothly
-        address = {
-          id: 'addr-default-gachibowli',
-          userId: DEMO_USER_ID,
-          title: 'DLF Cyber City',
-          addressLine: 'DLF Cyber City, Phase 2, Gachibowli',
-          city: 'Hyderabad',
-          state: 'Telangana',
-          pincode: '500032',
-          lat: 17.4485,
-          lng: 78.3748,
-          isDefault: true,
-        };
-        setAddress(address);
+      if (!address || !isValidCoordinate(address.lat, address.lng)) {
+        Alert.alert(
+          'Choose your service address',
+          'Select the actual doorstep location on the map. HomeEase cannot send a worker to a default city location.',
+          [{ text: 'Choose location', onPress: () => router.push('/location/select') }],
+        );
+        return;
       }
 
       // Check coordinates validity
@@ -375,11 +366,7 @@ export default function SummaryScreen() {
       }
       targetPincode = cleanedPin;
 
-      // Coordinate sanity check: if 500010 (Alwal/Bolarum) has stale KPHB coordinates (17.4947), correct to Alwal centroid
-      if (cleanedPin === '500010' && (Math.abs(userLat - 17.4947) < 0.005 || !isValidCoordinate(userLat, userLng))) {
-        userLat = 17.5028;
-        userLng = 78.5078;
-      }
+      // Never replace a customer's saved doorstep coordinates with a pincode centroid.
     }
 
     // 2. Pre-flight backend serviceability check (Authoritative check against PostgreSQL)
@@ -462,8 +449,14 @@ export default function SummaryScreen() {
         }))
     );
 
-    const numericLat = Number(userLat) || 17.4485;
-    const numericLng = Number(userLng) || 78.3748;
+    if (!isValidCoordinate(userLat, userLng)) {
+      setBookingLoading(false);
+      isSubmittingRef.current = false;
+      Alert.alert('Confirm location', 'Choose the exact service address on the map before booking.');
+      return;
+    }
+    const numericLat = userLat;
+    const numericLng = userLng;
 
     const payload: BookingRequest = {
       serviceId,
@@ -561,19 +554,11 @@ export default function SummaryScreen() {
         throw new Error('Booking could not be confirmed. Please check your bookings.');
       }
     } catch (e: any) {
-      if ((e?.status === 401 || e?.status === 403) && !isRetryRef.current) {
-        isRetryRef.current = true;
-        isSubmittingRef.current = false;
-        setBookingLoading(false);
-        try {
-          await bypassLogin();
-          // Silently retry booking submission with the freshly synchronized token
-          return await handlePlaceBooking();
-        } catch (retryErr) {
-          console.warn('[BookingSummary] Session refresh and retry notice:', retryErr);
-        } finally {
-          isRetryRef.current = false;
-        }
+      if (e?.status === 401 || e?.status === 403) {
+        Alert.alert('Sign in required', 'Your session is no longer authorized. Sign in again before booking.', [
+          { text: 'OK', onPress: () => router.push('/(auth)/phone') },
+        ]);
+        return;
       }
       console.error('[BookingSummary] Booking submission error:', e);
       const isTimeout =
