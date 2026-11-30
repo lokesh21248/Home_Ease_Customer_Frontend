@@ -40,6 +40,8 @@ export default function OtpScreen() {
 
   const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [loading, setLoading] = useState(false);
+  // A ref closes the same-render race between auto-submit and Verify button.
+  const verifyInFlightRef = useRef(false);
   const [error, setError] = useState('');
   const [resendTimer, setResendTimer] = useState(RESEND_SECONDS);
   const [resending, setResending] = useState(false);
@@ -72,10 +74,8 @@ export default function OtpScreen() {
     if (digit && index < OTP_LENGTH - 1) {
       inputRefs.current[index + 1]?.focus();
     }
-    if (digit && index === OTP_LENGTH - 1) {
-      const full = [...newOtp.slice(0, OTP_LENGTH - 1), digit].join('');
-      if (full.length === OTP_LENGTH) handleVerify(full);
-    }
+    // Never auto-submit when the final digit changes. Explicit confirmation
+    // avoids repeated invalid requests while the customer corrects a code.
   };
 
   const handleKeyPress = (e: any, index: number) => {
@@ -85,7 +85,7 @@ export default function OtpScreen() {
   };
 
   const handleVerify = async (code?: string) => {
-    if (loading) return;
+    if (verifyInFlightRef.current) return;
     const enteredCode = code ?? otp.join('');
     if (!/^\d{6}$/.test(enteredCode)) {
       setError('Enter the 6-digit verification code.');
@@ -96,6 +96,7 @@ export default function OtpScreen() {
       setError('Your phone number is missing or invalid. Go back and enter it again.');
       return;
     }
+    verifyInFlightRef.current = true;
     setLoading(true);
     setError('');
     try {
@@ -121,15 +122,23 @@ export default function OtpScreen() {
       }
       router.replace(returnTo === 'booking-summary' ? '/booking/summary' : '/(tabs)');
     } catch (e: any) {
-      setError(e?.message || 'Verification failed. Check the code and try again.');
+      const message = String(e?.message || 'Verification failed. Check the code and try again.');
+      if (e?.status === 400 && /INVALID_OTP|invalid or has expired/i.test(message)) {
+        setOtp(Array(OTP_LENGTH).fill(''));
+        setError('Code incorrect or expired. Enter the latest SMS code, or request a new one.');
+        inputRefs.current[0]?.focus();
+      } else {
+        setError(message);
+      }
       shake();
     } finally {
+      verifyInFlightRef.current = false;
       setLoading(false);
     }
   };
 
   const handleResend = async () => {
-    if (resendTimer > 0 || resending) return;
+    if (resendTimer > 0 || resending || verifyInFlightRef.current) return;
     setResending(true);
     try {
       await sendOtp(phone!);
@@ -221,7 +230,7 @@ export default function OtpScreen() {
           <TouchableOpacity
             style={styles.verifyBtn}
             onPress={() => handleVerify()}
-            disabled={loading}
+            disabled={loading || otp.join('').length !== OTP_LENGTH}
             activeOpacity={0.85}
           >
             <LinearGradient
