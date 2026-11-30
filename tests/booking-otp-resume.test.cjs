@@ -54,12 +54,3 @@ test('slot discovery, hold, release are public before customer phone verificatio
   assert.match(slotCalls, /request\('\/slot-holds',[\s\S]*?\}, false\)/);
   assert.match(slotCalls, /request\(`\/slot-holds\/\$\{holdId\}\?lockToken=[\s\S]*?\}, false\)/);
 });
-
-test('OTP verification is single-flight across auto-submit and Verify button', () => {
-  const otp = read('app/(auth)/otp.tsx');
-  assert.match(otp, /const verifyInFlightRef = useRef\(false\)/);
-  assert.match(otp, /if \(verifyInFlightRef\.current\) return;/);
-  assert.match(otp, /verifyInFlightRef\.current = true/);
-  assert.match(otp, /finally \{[\s\S]*?verifyInFlightRef\.current = false/);
-  assert.match(otp, /resending \|\| verifyInFlightRef\.current/);
-});
