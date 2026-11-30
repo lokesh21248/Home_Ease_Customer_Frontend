@@ -40,6 +40,8 @@ export default function OtpScreen() {
 
   const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [loading, setLoading] = useState(false);
+  // A ref closes the same-render race between auto-submit and Verify button.
+  const verifyInFlightRef = useRef(false);
   const [error, setError] = useState('');
   const [resendTimer, setResendTimer] = useState(RESEND_SECONDS);
   const [resending, setResending] = useState(false);
@@ -85,7 +87,7 @@ export default function OtpScreen() {
   };
 
   const handleVerify = async (code?: string) => {
-    if (loading) return;
+    if (verifyInFlightRef.current) return;
     const enteredCode = code ?? otp.join('');
     if (!/^\d{6}$/.test(enteredCode)) {
       setError('Enter the 6-digit verification code.');
@@ -96,6 +98,7 @@ export default function OtpScreen() {
       setError('Your phone number is missing or invalid. Go back and enter it again.');
       return;
     }
+    verifyInFlightRef.current = true;
     setLoading(true);
     setError('');
     try {
@@ -124,12 +127,13 @@ export default function OtpScreen() {
       setError(e?.message || 'Verification failed. Check the code and try again.');
       shake();
     } finally {
+      verifyInFlightRef.current = false;
       setLoading(false);
     }
   };
 
   const handleResend = async () => {
-    if (resendTimer > 0 || resending) return;
+    if (resendTimer > 0 || resending || verifyInFlightRef.current) return;
     setResending(true);
     try {
       await sendOtp(phone!);
