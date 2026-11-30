@@ -43,3 +43,14 @@ test('auth layout does not erase return-to-booking navigation on successful OTP'
   const layout = read('app/(auth)/_layout.tsx');
   assert.doesNotMatch(layout, /Redirect href="\/\(tabs\)"/);
 });
+
+test('slot discovery, hold, release are public before customer phone verification', () => {
+  const client = read('src/api/client.ts');
+  const start = client.indexOf('  getCapacitySlots: async (');
+  const end = client.indexOf('  rateBooking: async (', start);
+  assert.ok(start >= 0 && end > start);
+  const slotCalls = client.slice(start, end);
+  assert.match(slotCalls, /request\(`\/slots\?\$\{params\.toString\(\)\}`, \{\}, false\)/);
+  assert.match(slotCalls, /request\('\/slot-holds',[\s\S]*?\}, false\)/);
+  assert.match(slotCalls, /request\(`\/slot-holds\/\$\{holdId\}\?lockToken=[\s\S]*?\}, false\)/);
+});
