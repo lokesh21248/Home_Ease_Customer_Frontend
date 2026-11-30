@@ -67,7 +67,10 @@ function BillRow({ label, value, highlight }: { label: string; value: string; hi
 
 export default function SummaryScreen() {
   const insets = useSafeAreaInsets();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { isAuthenticated, isLoading: authLoading, user, ensureGuestSession } = useAuth();
+  const guest = !isAuthenticated || Boolean(user?.phoneNumber?.startsWith('g:'));
+  const [guestName, setGuestName] = useState('');
+  const [guestPhone, setGuestPhone] = useState('');
   const { cart, setCoupon, setPaymentMethod, setAddress, clearCart } = useCart();
   const userLoc = useUserLocation();
   const { balance, deductMoney } = useWallet();
@@ -244,17 +247,13 @@ export default function SummaryScreen() {
     if (bookingLoading || isSubmittingRef.current) return;
 
     if (authLoading) return;
-    if (!isAuthenticated) {
-      Alert.alert('Verify phone to continue', 'Your selected services will stay saved. No separate sign-up form is needed.', [
-        { text: 'Not now', style: 'cancel' },
-        {
-          text: 'Verify phone',
-          onPress: () => router.push({
-            pathname: '/(auth)/phone',
-            params: { returnTo: 'booking-summary' },
-          }),
-        },
-      ]);
+    if (guest && !isForFriend && (!guestName.trim() || !/^[6-9][0-9]{9}$/.test(guestPhone))) {
+      Alert.alert('Contact details required', 'Enter your name and mobile number. No OTP is required.');
+      return;
+    }
+    if (guest && cart.paymentMethod && cart.paymentMethod !== 'COD') {
+      Alert.alert('Choose cash on delivery', 'Guest booking supports cash on delivery.');
+      setPaymentMethod('COD');
       return;
     }
 
@@ -478,9 +477,10 @@ export default function SummaryScreen() {
         : `${targetAddressLine}, ${targetCity}`,
       paymentMethod: cart.paymentMethod || 'COD',
       pincode: targetPincode,
-      addressId: !isForFriend && cart.selectedAddress?.id ? cart.selectedAddress.id : undefined,
+      addressId: !guest && !isForFriend && cart.selectedAddress?.id ? cart.selectedAddress.id : undefined,
       isForFriend: Boolean(isForFriend),
       idempotencyKey: idempotencyKeyRef.current,
+      ...(guest && !isForFriend && { recipientName: guestName.trim(), recipientPhone: guestPhone, recipientAddress: targetAddressLine }),
       ...(isForFriend && {
         recipientName: recipientName.trim(),
         recipientPhone: recipientPhone.trim().replace(/[\s-]/g, ''),
@@ -506,7 +506,8 @@ export default function SummaryScreen() {
 
     try {
       // Send confirmed booking address to backend
-      if (!isForFriend && cart.selectedAddress) {
+      await ensureGuestSession();
+      if (!guest && !isForFriend && cart.selectedAddress) {
         sendBookingAddressToBackend({
           label: cart.selectedAddress.title || 'Delivery Address',
           addressLine: targetAddressLine,
@@ -562,15 +563,7 @@ export default function SummaryScreen() {
       }
     } catch (e: any) {
       if (e?.status === 401 || e?.status === 403) {
-        Alert.alert('Session expired', 'Verify your phone to continue this booking.', [
-          {
-            text: 'Verify phone',
-            onPress: () => router.push({
-              pathname: '/(auth)/phone',
-              params: { returnTo: 'booking-summary' },
-            }),
-          },
-        ]);
+        Alert.alert('Booking session unavailable', 'Your cart is saved. Please try again.');
         return;
       }
       console.error('[BookingSummary] Booking submission error:', e);
@@ -766,6 +759,13 @@ export default function SummaryScreen() {
           )}
         </View>
 
+        {guest && !isForFriend && (
+          <SectionCard title="Contact details (no OTP)">
+            <TextInput style={{ borderWidth: 1, borderColor: Colors.border, padding: 12, borderRadius: 8, marginBottom: 8 }} placeholder="Your name" value={guestName} onChangeText={setGuestName} maxLength={100} />
+            <TextInput style={{ borderWidth: 1, borderColor: Colors.border, padding: 12, borderRadius: 8 }} placeholder="10-digit mobile number" keyboardType="phone-pad" value={guestPhone} onChangeText={v => setGuestPhone(v.replace(/\D/g, '').slice(0, 10))} maxLength={10} />
+          </SectionCard>
+        )}
+
         {/* Address (Self Booking) */}
         {!isForFriend && (
           <SectionCard title="📍 Service Location">
@@ -875,7 +875,7 @@ export default function SummaryScreen() {
 
         {/* Payment Method */}
         <SectionCard title="💳 Payment Method">
-          {PAYMENT_METHODS.map((method) => {
+          {PAYMENT_METHODS.filter(method => !guest || method.id === 'COD').map((method) => {
             const isWallet = method.id === 'WALLET';
             const isSelected = cart.paymentMethod === method.id;
             return (

@@ -21,6 +21,7 @@ interface AuthContextValue extends AuthState {
   verifyOtp: (phone: string, otp: string) => Promise<{ isNewUser: boolean; data: AuthResponse }>;
   completeRegistration: (fullName: string, phone: string, email?: string) => Promise<void>;
   bypassLogin: (phone?: string) => Promise<void>;
+  ensureGuestSession: () => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateLocalUser: (updates: Partial<UserProfile>) => void;
@@ -68,6 +69,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     })();
   }, []);
+
+  const guestInFlight = React.useRef<Promise<void> | null>(null);
+  const ensureGuestSession = useCallback(async () => {
+    if (state.isAuthenticated && state.token && !isJwtTokenExpired(state.token)) return;
+    if (guestInFlight.current) return guestInFlight.current;
+    const task = (async () => {
+      const data = await authApi.createGuestSession();
+      if (!data.token || data.token.split('.').length !== 3 || isJwtTokenExpired(data.token)
+          || !data.userId || data.role !== 'CUSTOMER' || !data.phoneNumber?.startsWith('g:')) {
+        throw new Error('Unable to establish a guest booking session.');
+      }
+      const user: UserProfile = {
+        userId: data.userId, fullName: 'Guest Customer', phoneNumber: data.phoneNumber,
+        email: null, role: data.role, createdAt: new Date().toISOString(),
+      };
+      await AsyncStorage.multiSet([
+        [STORAGE_KEYS.TOKEN, data.token], [STORAGE_KEYS.USER_ID, data.userId],
+        [STORAGE_KEYS.USER_DATA, JSON.stringify(user)],
+      ]);
+      queryClient.clear();
+      setState({ isLoading: false, isAuthenticated: true, token: data.token, userId: data.userId, user });
+    })();
+    guestInFlight.current = task;
+    try { await task; } finally { guestInFlight.current = null; }
+  }, [state.isAuthenticated, state.token]);
 
   const sendOtp = useCallback(async (phone: string) => {
     await authApi.sendOtp(phone);
@@ -185,11 +211,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       verifyOtp,
       completeRegistration,
       bypassLogin,
+      ensureGuestSession,
       logout,
       refreshProfile,
       updateLocalUser,
     }),
-    [state, sendOtp, verifyOtp, completeRegistration, bypassLogin, logout, refreshProfile, updateLocalUser],
+    [state, sendOtp, verifyOtp, completeRegistration, bypassLogin, ensureGuestSession, logout, refreshProfile, updateLocalUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
