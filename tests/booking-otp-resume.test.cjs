@@ -1,0 +1,45 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+test('booking summary retains pending cart and prompts for verified session', () => {
+  const summary = read('app/booking/summary.tsx');
+  assert.match(summary, /if \(!isAuthenticated\)/);
+  assert.match(summary, /returnTo: 'booking-summary'/);
+  assert.match(summary, /bookingApi\.createInstantBooking/);
+  assert.match(summary, /bookingApi\.createScheduledBooking/);
+  assert.doesNotMatch(summary, /await bypassLogin\(/);
+});
+
+test('phone entry requests a real OTP and retains booking return intent', () => {
+  const phone = read('app/(auth)/phone.tsx');
+  assert.match(phone, /await sendOtp\(fullPhone\)/);
+  assert.match(phone, /pathname: '\/\(auth\)\/otp'/);
+  assert.match(phone, /returnTo: 'booking-summary'/);
+  assert.doesNotMatch(phone, /await bypassLogin\(/);
+});
+
+test('OTP screen validates code with backend and resumes booking without signup', () => {
+  const otp = read('app/(auth)/otp.tsx');
+  assert.match(otp, /await verifyOtp\(phone, enteredCode\)/);
+  assert.match(otp, /router\.replace\(returnTo === 'booking-summary' \? '\/booking\/summary'/);
+  assert.doesNotMatch(otp, /await bypassLogin\(/);
+});
+
+test('new verified customers receive authenticated state before returning', () => {
+  const auth = read('src/context/AuthContext.tsx');
+  const start = auth.indexOf('const verifyOtp = useCallback(');
+  const end = auth.indexOf('const completeRegistration = useCallback(', start);
+  assert.ok(start >= 0 && end > start);
+  const verify = auth.slice(start, end);
+  assert.match(verify, /isAuthenticated: true/);
+  assert.match(verify, /AsyncStorage\.setItem\(STORAGE_KEYS\.TOKEN, data\.token\)/);
+});
+
+test('auth layout does not erase return-to-booking navigation on successful OTP', () => {
+  const layout = read('app/(auth)/_layout.tsx');
+  assert.doesNotMatch(layout, /Redirect href="\/\(tabs\)"/);
+});
