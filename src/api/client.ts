@@ -440,23 +440,6 @@ async function request<T>(
     );
 
     if (!response.ok) {
-      if (requiresAuth && !(options as any)?._isRetry && (response.status === 401 || response.status === 403)) {
-        try {
-          const freshToken = await fetchLiveBackendToken();
-          return await request<T>(endpoint, {
-            ...options,
-            headers: {
-              ...(options.headers as Record<string, string>),
-              Authorization: `Bearer ${freshToken}`,
-              'X-User-Id': DEMO_USER_ID,
-            },
-            _isRetry: true,
-          } as any, true);
-        } catch (retryErr) {
-          console.warn(`[API Auth Retry] Refresh failed for ${endpoint}:`, retryErr);
-        }
-      }
-
       let message = `HTTP ${response.status}`;
       try {
         const data = await response.json();
@@ -542,9 +525,10 @@ export async function apiRequest<T>(
     ? path
     : `${baseUrl}${normalizedPath}`;
 
-  const validToken = token
-    ? (token.split('.').length === 3 ? token : DEMO_JWT_TOKEN)
-    : undefined;
+  if (token && (token.split('.').length !== 3 || isJwtTokenExpired(token))) {
+    throw new ApiError('Your session is invalid or expired. Please sign in again.', 401);
+  }
+  const validToken = token || undefined;
   const authHeaders = validToken
     ? { Authorization: `Bearer ${validToken}` }
     : await getAuthHeaders(true);
