@@ -63,3 +63,11 @@ test('OTP verification is single-flight across auto-submit and Verify button', (
   assert.match(otp, /finally \{[\s\S]*?verifyInFlightRef\.current = false/);
   assert.match(otp, /resending \|\| verifyInFlightRef\.current/);
 });
+
+test('incorrect OTP is cleared and requires explicit retry rather than auto-submit', () => {
+  const otp = read('app/(auth)/otp.tsx');
+  assert.doesNotMatch(otp, /if \(full\.length === OTP_LENGTH\) handleVerify\(full\)/);
+  assert.match(otp, /onPress=\{\(\) => handleVerify\(\)\}/);
+  assert.match(otp, /setOtp\(Array\(OTP_LENGTH\)\.fill\(''\)\)/);
+  assert.match(otp, /e\?\.status === 400/);
+});
