@@ -571,6 +571,8 @@ export async function apiRequest<T>(
 
 // ─── Auth APIs ────────────────────────────────────────────────────────────────
 export const authApi = {
+  createGuestSession: (): Promise<AuthResponse> =>
+    request('/auth/guest-session', { method: 'POST' }, false),
   sendOtp: (phoneNumber: string): Promise<OtpSendResponse> =>
     request('/auth/otp/send', {
       method: 'POST',
@@ -1032,6 +1034,9 @@ export const bookingApi = {
       }
     } else {
       scheduledPayload.isForFriend = false;
+      if (data.recipientName) scheduledPayload.recipientName = data.recipientName.trim().slice(0, 100);
+      if (data.recipientPhone) scheduledPayload.recipientPhone = data.recipientPhone;
+      if (data.recipientAddress) scheduledPayload.recipientAddress = data.recipientAddress;
     }
 
     return request('/bookings/scheduled', {
@@ -1226,6 +1231,9 @@ export const bookingApi = {
       }
     } else {
       cleanedPayload.isForFriend = false;
+      if (data.recipientName) cleanedPayload.recipientName = data.recipientName.trim().slice(0, 100);
+      if (data.recipientPhone) cleanedPayload.recipientPhone = data.recipientPhone;
+      if (data.recipientAddress) cleanedPayload.recipientAddress = data.recipientAddress;
     }
 
     return request('/bookings', {

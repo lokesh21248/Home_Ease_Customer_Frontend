@@ -5,10 +5,10 @@ const path = require('node:path');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
-test('booking summary retains pending cart and prompts for verified session', () => {
+test('booking summary creates a guest session without OTP', () => {
   const summary = read('app/booking/summary.tsx');
-  assert.match(summary, /if \(!isAuthenticated\)/);
-  assert.match(summary, /returnTo: 'booking-summary'/);
+  assert.match(summary, /await ensureGuestSession\(\)/);
+  assert.doesNotMatch(summary, /pathname: '\/\(auth\)\/phone'/);
   assert.match(summary, /bookingApi\.createInstantBooking/);
   assert.match(summary, /bookingApi\.createScheduledBooking/);
   assert.doesNotMatch(summary, /await bypassLogin\(/);
