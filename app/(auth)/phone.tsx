@@ -17,7 +17,7 @@ import {
   ScrollView,
 } from 'react-native';
 import type { TextInputInstance } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,7 +29,9 @@ const COUNTRY_CODE = '+91';
 
 export default function PhoneScreen() {
   const insets = useSafeAreaInsets();
-  const { sendOtp, bypassLogin } = useAuth();
+  const { sendOtp } = useAuth();
+  const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
+  const bookingResume = returnTo === 'booking-summary';
   const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -58,23 +60,17 @@ export default function PhoneScreen() {
   };
 
   const handleSendOtp = async () => {
+    if (!validate() || loading) return;
     setLoading(true);
     try {
-      const fullPhone = phone.trim() ? `${COUNTRY_CODE}${phone.replace(/\D/g, '')}` : '+919876543210';
-      await bypassLogin(fullPhone);
-      router.replace('/(tabs)');
-    } catch {
-      router.replace('/(tabs)');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDirectLogin = async () => {
-    setLoading(true);
-    try {
-      await bypassLogin('+919876543210');
-      router.replace('/(tabs)');
+      const fullPhone = `${COUNTRY_CODE}${phone.replace(/\D/g, '')}`;
+      await sendOtp(fullPhone);
+      router.push({
+        pathname: '/(auth)/otp',
+        params: { phone: fullPhone, ...(bookingResume ? { returnTo: 'booking-summary' } : {}) },
+      });
+    } catch (err: any) {
+      setError(err?.message || 'Unable to send OTP. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -161,37 +157,15 @@ export default function PhoneScreen() {
                 <ActivityIndicator color="#fff" />
               ) : (
                 <Text style={styles.sendBtnText}>
-                  Direct Login to Pronto
+                  Send Verification Code
                 </Text>
               )}
             </LinearGradient>
           </TouchableOpacity>
 
-          {/* Divider */}
-          <View style={styles.orRow}>
-            <View style={styles.orLine} />
-            <Text style={styles.orText}>or continue with</Text>
-            <View style={styles.orLine} />
-          </View>
-
-          {/* Social buttons */}
-          <TouchableOpacity style={styles.socialBtn} activeOpacity={0.8} onPress={handleDirectLogin}>
-            <Text style={styles.socialIcon}>G</Text>
-            <Text style={styles.socialText}>Continue with Google (Direct Login)</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.socialBtn} activeOpacity={0.8} onPress={handleDirectLogin}>
-            <Text style={styles.socialIconEmail}>✉</Text>
-            <Text style={styles.socialText}>Continue with Guest Account</Text>
-          </TouchableOpacity>
-
-          {/* Footer */}
-          <View style={styles.footerRow}>
-            <Text style={styles.footerText}>New to Pronto? </Text>
-            <Pressable onPress={() => router.push('/(auth)/register')}>
-              <Text style={styles.footerLink}>Create Account</Text>
-            </Pressable>
-          </View>
+          <Text style={styles.footerText}>
+            No separate registration is required to book. Verify your phone and continue.
+          </Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </View>

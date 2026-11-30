@@ -18,13 +18,11 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
 
-import { useAuth } from '../../src/context/AuthContext';
 
 const { width, height } = Dimensions.get('window');
 
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
-  const { bypassLogin } = useAuth();
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(40)).current;
 
@@ -44,8 +42,8 @@ export default function WelcomeScreen() {
     ]).start();
   }, []);
 
-  const handleDirectLogin = async () => {
-    await bypassLogin();
+  const handleBrowse = () => {
+    // Browsing is public. Placing a booking prompts for real phone verification.
     router.replace('/(tabs)');
   };
 
@@ -82,15 +80,15 @@ export default function WelcomeScreen() {
 
         <TouchableOpacity
           style={styles.getStartedBtn}
-          onPress={handleDirectLogin}
+          onPress={handleBrowse}
           activeOpacity={0.85}
         >
-          <Text style={styles.getStartedText}>Get Started (Direct Login)</Text>
+          <Text style={styles.getStartedText}>Explore HomeEase</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.skipBtn}
-          onPress={handleDirectLogin}
+          onPress={handleBrowse}
           activeOpacity={0.7}
         >
           <Text style={styles.skipText}>Skip</Text>

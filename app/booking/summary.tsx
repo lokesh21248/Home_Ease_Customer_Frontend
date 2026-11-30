@@ -67,7 +67,7 @@ function BillRow({ label, value, highlight }: { label: string; value: string; hi
 
 export default function SummaryScreen() {
   const insets = useSafeAreaInsets();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { cart, setCoupon, setPaymentMethod, setAddress, clearCart } = useCart();
   const userLoc = useUserLocation();
   const { balance, deductMoney } = useWallet();
@@ -243,10 +243,17 @@ export default function SummaryScreen() {
   const handlePlaceBooking = async () => {
     if (bookingLoading || isSubmittingRef.current) return;
 
+    if (authLoading) return;
     if (!isAuthenticated) {
-      Alert.alert('Sign in required', 'Please verify your phone number before placing a booking.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Sign in', onPress: () => router.push('/(auth)/phone') },
+      Alert.alert('Verify phone to continue', 'Your selected services will stay saved. No separate sign-up form is needed.', [
+        { text: 'Not now', style: 'cancel' },
+        {
+          text: 'Verify phone',
+          onPress: () => router.push({
+            pathname: '/(auth)/phone',
+            params: { returnTo: 'booking-summary' },
+          }),
+        },
       ]);
       return;
     }
@@ -555,8 +562,14 @@ export default function SummaryScreen() {
       }
     } catch (e: any) {
       if (e?.status === 401 || e?.status === 403) {
-        Alert.alert('Sign in required', 'Your session is no longer authorized. Sign in again before booking.', [
-          { text: 'OK', onPress: () => router.push('/(auth)/phone') },
+        Alert.alert('Session expired', 'Verify your phone to continue this booking.', [
+          {
+            text: 'Verify phone',
+            onPress: () => router.push({
+              pathname: '/(auth)/phone',
+              params: { returnTo: 'booking-summary' },
+            }),
+          },
         ]);
         return;
       }

@@ -35,8 +35,8 @@ const RESEND_SECONDS = 30;
 
 export default function OtpScreen() {
   const insets = useSafeAreaInsets();
-  const { phone } = useLocalSearchParams<{ phone: string }>();
-  const { verifyOtp, sendOtp, bypassLogin } = useAuth();
+  const { phone, returnTo } = useLocalSearchParams<{ phone: string; returnTo?: string }>();
+  const { verifyOtp, sendOtp } = useAuth();
 
   const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [loading, setLoading] = useState(false);
@@ -85,26 +85,44 @@ export default function OtpScreen() {
   };
 
   const handleVerify = async (code?: string) => {
+    if (loading) return;
+    const enteredCode = code ?? otp.join('');
+    if (!/^\d{6}$/.test(enteredCode)) {
+      setError('Enter the 6-digit verification code.');
+      shake();
+      return;
+    }
+    if (!phone || !/^\+91[6-9]\d{9}$/.test(phone)) {
+      setError('Your phone number is missing or invalid. Go back and enter it again.');
+      return;
+    }
     setLoading(true);
+    setError('');
     try {
-      // Direct Login bypass: provisions demo customer session immediately
-      await bypassLogin(phone || '+919876543210');
-      // Optional background location check
-      try {
-        const perm = await requestLocationPermission();
-        if (perm.granted) {
-          const coords = await getCurrentLocation();
-          if (coords) {
-            const rev = await reverseGeocodeLocation(coords);
-            await saveSelectedLocation({ coordinates: coords, address: rev });
+      // The backend creates the customer account on first successful OTP
+      // verification. No separate profile registration or demo login is needed.
+      await verifyOtp(phone, enteredCode);
+
+      // Location is optional here; if unavailable the customer selects an
+      // accurate doorstep address before submitting a booking.
+      if (returnTo !== 'booking-summary') {
+        try {
+          const perm = await requestLocationPermission();
+          if (perm.granted) {
+            const coords = await getCurrentLocation();
+            if (coords) {
+              const rev = await reverseGeocodeLocation(coords);
+              await saveSelectedLocation({ coordinates: coords, address: rev });
+            }
           }
+        } catch (locErr) {
+          console.warn('[OtpScreen] Location detection unavailable:', locErr);
         }
-      } catch (locErr) {
-        console.warn('[OtpScreen] Location detection error:', locErr);
       }
-      router.replace('/(tabs)');
+      router.replace(returnTo === 'booking-summary' ? '/booking/summary' : '/(tabs)');
     } catch (e: any) {
-      router.replace('/(tabs)');
+      setError(e?.message || 'Verification failed. Check the code and try again.');
+      shake();
     } finally {
       setLoading(false);
     }
@@ -215,7 +233,7 @@ export default function OtpScreen() {
               {loading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.verifyBtnText}>Direct Login to HomeEase</Text>
+                <Text style={styles.verifyBtnText}>Verify & Continue</Text>
               )}
             </LinearGradient>
           </TouchableOpacity>
