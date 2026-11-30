@@ -83,27 +83,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         AsyncStorage.setItem(STORAGE_KEYS.USER_ID, data.userId),
       ]);
 
-      // Determine if user needs registration (no name yet)
-      const isNewUser = !data.fullName || data.fullName === 'HomeEase User';
-
-      if (!isNewUser) {
-        const user: UserProfile = {
-          userId: data.userId,
-          fullName: data.fullName,
-          phoneNumber: data.phoneNumber,
-          email: data.email,
-          role: data.role,
-          createdAt: new Date().toISOString(),
-        };
-        await AsyncStorage.setItem(STORAGE_KEYS.USER_DATA, JSON.stringify(user));
-        setState({
-          isLoading: false,
-          isAuthenticated: true,
-          token: data.token,
-          userId: data.userId,
-          user,
-        });
+      // The server creates a CUSTOMER record during OTP verification.
+      // A new customer can book immediately; completing a display-name profile
+      // is optional and must not block their verified JWT session.
+      if (!data.token || data.token.split('.').length !== 3 || isJwtTokenExpired(data.token) || !data.userId) {
+        await AsyncStorage.multiRemove([STORAGE_KEYS.TOKEN, STORAGE_KEYS.USER_ID]);
+        throw new Error('Phone verification did not return a valid customer session.');
       }
+      const isNewUser = !data.fullName || data.fullName === 'HomeEase User';
+      const user: UserProfile = {
+        userId: data.userId,
+        fullName: data.fullName || 'HomeEase Customer',
+        phoneNumber: data.phoneNumber,
+        email: data.email,
+        role: data.role,
+        createdAt: new Date().toISOString(),
+      };
+      await AsyncStorage.setItem(STORAGE_KEYS.USER_DATA, JSON.stringify(user));
+      setState({
+        isLoading: false,
+        isAuthenticated: true,
+        token: data.token,
+        userId: data.userId,
+        user,
+      });
 
       return { isNewUser, data };
     },
