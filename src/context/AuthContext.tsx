@@ -77,19 +77,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (phone: string, otp: string): Promise<{ isNewUser: boolean; data: AuthResponse }> => {
       const data = await authApi.verifyOtp(phone, otp);
 
-      // Persist token and userId immediately
-      await Promise.all([
-        AsyncStorage.setItem(STORAGE_KEYS.TOKEN, data.token),
-        AsyncStorage.setItem(STORAGE_KEYS.USER_ID, data.userId),
-      ]);
-
       // The server creates a CUSTOMER record during OTP verification.
       // A new customer can book immediately; completing a display-name profile
       // is optional and must not block their verified JWT session.
       if (!data.token || data.token.split('.').length !== 3 || isJwtTokenExpired(data.token) || !data.userId) {
-        await AsyncStorage.multiRemove([STORAGE_KEYS.TOKEN, STORAGE_KEYS.USER_ID]);
         throw new Error('Phone verification did not return a valid customer session.');
       }
+      // Persist only a validated authenticated session; no demo identity.
+      await Promise.all([
+        AsyncStorage.setItem(STORAGE_KEYS.TOKEN, data.token),
+        AsyncStorage.setItem(STORAGE_KEYS.USER_ID, data.userId),
+      ]);
       const isNewUser = !data.fullName || data.fullName === 'HomeEase User';
       const user: UserProfile = {
         userId: data.userId,
