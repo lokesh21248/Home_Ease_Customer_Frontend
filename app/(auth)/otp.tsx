@@ -74,10 +74,8 @@ export default function OtpScreen() {
     if (digit && index < OTP_LENGTH - 1) {
       inputRefs.current[index + 1]?.focus();
     }
-    if (digit && index === OTP_LENGTH - 1) {
-      const full = [...newOtp.slice(0, OTP_LENGTH - 1), digit].join('');
-      if (full.length === OTP_LENGTH) handleVerify(full);
-    }
+    // Never auto-submit when the final digit changes. Explicit confirmation
+    // avoids repeated invalid requests while the customer corrects a code.
   };
 
   const handleKeyPress = (e: any, index: number) => {
@@ -124,7 +122,14 @@ export default function OtpScreen() {
       }
       router.replace(returnTo === 'booking-summary' ? '/booking/summary' : '/(tabs)');
     } catch (e: any) {
-      setError(e?.message || 'Verification failed. Check the code and try again.');
+      const message = String(e?.message || 'Verification failed. Check the code and try again.');
+      if (e?.status === 400 && /INVALID_OTP|invalid or has expired/i.test(message)) {
+        setOtp(Array(OTP_LENGTH).fill(''));
+        setError('Code incorrect or expired. Enter the latest SMS code, or request a new one.');
+        inputRefs.current[0]?.focus();
+      } else {
+        setError(message);
+      }
       shake();
     } finally {
       verifyInFlightRef.current = false;
@@ -225,7 +230,7 @@ export default function OtpScreen() {
           <TouchableOpacity
             style={styles.verifyBtn}
             onPress={() => handleVerify()}
-            disabled={loading}
+            disabled={loading || otp.join('').length !== OTP_LENGTH}
             activeOpacity={0.85}
           >
             <LinearGradient
