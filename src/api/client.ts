@@ -1058,7 +1058,7 @@ export const bookingApi = {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     const params = new URLSearchParams({ serviceId, pincode: cleanPin });
     if (date) params.append('date', date);
-    return await request(`/slots?${params.toString()}`);
+    return await request(`/slots?${params.toString()}`, {}, false);
   },
 
   holdSlot: async (
@@ -1078,13 +1078,13 @@ export const bookingApi = {
         pincode: cleanPin,
         userId,
       }),
-    });
+    }, false);
   },
 
   releaseHold: async (holdId: string, lockToken: string): Promise<void> => {
     return await request(`/slot-holds/${holdId}?lockToken=${encodeURIComponent(lockToken)}`, {
       method: 'DELETE',
-    });
+    }, false);
   },
 
   rateBooking: async (
