@@ -1297,10 +1297,16 @@ export const bookingApi = {
     try {
       return await request('/bookings/my-bookings', { silent: true } as any);
     } catch (err: any) {
-      if (err?.status === 401 || err?.status === 403) {
-        return [];
-      }
-      throw err;
+      if (err?.status !== 401 && err?.status !== 403) throw err;
+      // Guest checkout has no global account token. Query only bookings whose
+      // individual access tokens are stored on this device.
+      const keys = await AsyncStorage.getAllKeys();
+      const prefix = '@homeease/guest-booking/';
+      const ids = keys.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+      const results = await Promise.allSettled(ids.map((id) => bookingApi.getBookingById(id)));
+      return results
+        .filter((r): r is PromiseFulfilledResult<Booking> => r.status === 'fulfilled')
+        .map((r) => r.value);
     }
   },
 
