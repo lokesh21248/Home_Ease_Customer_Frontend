@@ -29,6 +29,7 @@ import {
   NearbyWorker,
 } from '../../src/api/client';
 import { useCart } from '../../src/context/CartContext';
+import { useAuth } from '../../src/context/AuthContext';
 import { useUserLocation } from '../../src/hooks/useUserLocation';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
 import { Zap, Calendar, MapPin, Clock, Star, Users, CheckCircle, AlertCircle } from 'lucide-react-native';
@@ -72,6 +73,8 @@ export default function DateTimeScreen() {
   const insets = useSafeAreaInsets();
   const { cart, setSlot, setBookingType, setActiveHold } = useCart();
   const userLoc = useUserLocation();
+  const { isAuthenticated, user } = useAuth();
+  const isGuestCheckout = !isAuthenticated || Boolean(user?.phoneNumber?.startsWith('g:'));
 
   // Mode state: 'INSTANT' or 'SCHEDULED'
   const [mode, setMode] = useState<'INSTANT' | 'SCHEDULED'>(cart.bookingType || 'INSTANT');
@@ -202,6 +205,12 @@ export default function DateTimeScreen() {
   const handleSelectSlot = async (slotTime: string) => {
     setSelectedSlotTime(slotTime);
     if (!serviceId || !selectedDateStr) return;
+    // Guest bookings cannot reserve a slot before checkout; final submission
+    // must validate available capacity atomically on the backend.
+    if (isGuestCheckout) {
+      setActiveHold(null);
+      return;
+    }
 
     setIsHoldingSlot(true);
     try {
