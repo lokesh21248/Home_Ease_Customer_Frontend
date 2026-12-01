@@ -22,6 +22,16 @@ export const STORAGE_KEYS = {
   FCM_TOKEN: '@homeease/fcmToken',
 } as const;
 
+// A booking-only credential never replaces a customer's full account session.
+const guestBookingTokenKey = (id: string) => '@homeease/guest-booking/' + id;
+
+async function saveGuestBookingToken(bookingId: string, token: string): Promise<void> {
+  if (!bookingId || !token || token.split('.').length !== 3 || isJwtTokenExpired(token)) {
+    throw new ApiError('Guest booking returned an invalid tracking credential.', 502);
+  }
+  await AsyncStorage.setItem(guestBookingTokenKey(bookingId), token);
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 export interface AuthResponse {
   token: string;
@@ -206,6 +216,7 @@ export function generateUUID(): string {
 }
 
 export interface BookingRequest {
+  guestCheckout?: boolean;
   serviceId: string;
   subServices: { subServiceId: string; quantity: number }[];
   addons?: { addonId: string; quantity: number }[];
@@ -366,25 +377,28 @@ export function isJwtTokenExpired(token: string | null | undefined): boolean {
   }
 }
 
-export async function getAuthHeaders(requiresAuth = true): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
+export async function getAuthHeaders(requiresAuth = true, bookingId?: string): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (!requiresAuth) return headers;
 
-  if (requiresAuth) {
-    let [token, userId] = await Promise.all([
-      AsyncStorage.getItem(STORAGE_KEYS.TOKEN),
-      AsyncStorage.getItem(STORAGE_KEYS.USER_ID),
-    ]);
-
-    if (!token || token.split('.').length !== 3 || isJwtTokenExpired(token) || !userId) {
-      throw new ApiError('Please sign in before accessing this booking.', 401);
+  // Prefer the token issued for this specific booking. No X-User-Id override.
+  if (bookingId) {
+    const scopedToken = await AsyncStorage.getItem(guestBookingTokenKey(bookingId));
+    if (scopedToken && scopedToken.split('.').length === 3 && !isJwtTokenExpired(scopedToken)) {
+      headers.Authorization = 'Bearer ' + scopedToken;
+      return headers;
     }
-
-    headers.Authorization = `Bearer ${token}`;
-    headers['X-User-Id'] = userId;
   }
 
+  const [token, userId] = await Promise.all([
+    AsyncStorage.getItem(STORAGE_KEYS.TOKEN),
+    AsyncStorage.getItem(STORAGE_KEYS.USER_ID),
+  ]);
+  if (!token || token.split('.').length !== 3 || isJwtTokenExpired(token) || !userId) {
+    throw new ApiError('This booking needs a valid customer or booking-scoped session.', 401);
+  }
+  headers.Authorization = 'Bearer ' + token;
+  headers['X-User-Id'] = userId;
   return headers;
 }
 
@@ -415,7 +429,8 @@ async function request<T>(
   options: RequestInit & { silent?: boolean; timeoutMs?: number; idempotencyKey?: string } = {},
   requiresAuth = true,
 ): Promise<T> {
-  const headers = await getAuthHeaders(requiresAuth);
+  const bookingPath = endpoint.match(/^\/bookings\/([0-9a-f-]{36})(?:\/|$|\?)/i);
+  const headers = await getAuthHeaders(requiresAuth, bookingPath?.[1]);
   const url = `${BASE_URL}${endpoint}`;
   const isSilent = Boolean((options as any)?.silent);
   const timeoutMs =
