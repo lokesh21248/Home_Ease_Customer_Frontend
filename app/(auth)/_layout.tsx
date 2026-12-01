@@ -1,9 +1,11 @@
-import { Stack } from 'expo-router';
+import { Redirect, Stack } from 'expo-router';
+import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
 
 // The OTP screen navigates to the saved booking after verification.
 // An automatic authenticated -> tabs redirect here would race and erase
 // the pending booking return path when AuthContext becomes authenticated.
 export default function AuthLayout() {
+  if (!CUSTOMER_AUTH_ENABLED) return <Redirect href="/(tabs)" />;
   return (
     <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
       <Stack.Screen name="welcome" />
