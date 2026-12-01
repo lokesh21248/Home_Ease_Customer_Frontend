@@ -463,7 +463,7 @@ export function useLiveTracking({
       heartbeatOutgoing: 10000,
       // Fresh credentials on EVERY (re)connect, so an expired token is never replayed after a network drop.
       beforeConnect: async (c) => {
-        const headers = await getAuthHeaders();
+        const headers = await getAuthHeaders(true, id);
         if (cancelled) return;
         c.connectHeaders = headers;
       },
