@@ -1030,6 +1030,8 @@ export const bookingApi = {
       paymentMethod,
       pincode: cleanedPin,
       subServices,
+      bookingType: 'SCHEDULED',
+      scheduledAt: data.scheduledAt,
       scheduledDate: data.scheduledDate,
       timeSlot: data.timeSlot,
     };
