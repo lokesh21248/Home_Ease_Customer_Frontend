@@ -7,6 +7,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authApi, userApi, AuthResponse, UserProfile, STORAGE_KEYS, isJwtTokenExpired } from '../api/client';
 import { queryClient } from '../query/queryClient';
+import { CUSTOMER_AUTH_ENABLED } from '../config/features';
 
 interface AuthState {
   isLoading: boolean;
@@ -96,6 +97,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [state.isAuthenticated, state.token]);
 
   const sendOtp = useCallback(async (phone: string) => {
+    if (!CUSTOMER_AUTH_ENABLED) throw new Error('Continue as guest. SMS login is disabled.');
     await authApi.sendOtp(phone);
   }, []);
 
