@@ -957,6 +957,22 @@ export const bookingApi = {
     }
   },
 
+  createGuestBooking: async (payload: Record<string, unknown>, idempotencyKey: string): Promise<Booking> => {
+    if (payload.paymentMethod !== 'COD') {
+      throw new ApiError('Guest booking supports cash on delivery only.', 400);
+    }
+    const response = await request<{ booking: Booking; accessToken: string }>(
+      '/guest/bookings',
+      { method: 'POST', body: JSON.stringify(payload), timeoutMs: 60000, idempotencyKey },
+      false,
+    );
+    if (!response?.booking?.bookingId || !response.accessToken) {
+      throw new ApiError('Guest booking response is missing booking details or a token.', 502);
+    }
+    await saveGuestBookingToken(response.booking.bookingId, response.accessToken);
+    return response.booking;
+  },
+
   createInstantBooking: (data: BookingRequest): Promise<Booking> => {
     return bookingApi.createBooking({
       ...data,
@@ -974,8 +990,13 @@ export const bookingApi = {
       throw new ApiError(400, 'Location Not Serviceable: A valid 6-digit PIN code is required to place a booking.');
     }
     const paymentMethod = data.paymentMethod === 'WALLET' ? 'UPI' : (data.paymentMethod || 'COD');
-    const userLat = Number(data.userLat) || 17.4485;
-    const userLng = Number(data.userLng) || 78.3748;
+    const userLat = Number(data.userLat);
+    const userLng = Number(data.userLng);
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLng)
+        || Math.abs(userLat) > 90 || Math.abs(userLng) > 180
+        || (userLat === 0 && userLng === 0)) {
+      throw new ApiError('Select the real service location on the map before booking.', 400);
+    }
 
     let serviceId = data.serviceId;
     if (!UUID_REGEX.test(serviceId)) {
@@ -1054,6 +1075,9 @@ export const bookingApi = {
       if (data.recipientAddress) scheduledPayload.recipientAddress = data.recipientAddress;
     }
 
+    if (data.guestCheckout) {
+      return bookingApi.createGuestBooking(scheduledPayload, idempotencyKey);
+    }
     return request('/bookings/scheduled', {
       method: 'POST',
       body: JSON.stringify(scheduledPayload),
@@ -1164,8 +1188,13 @@ export const bookingApi = {
     }
     const paymentMethod = data.paymentMethod === 'WALLET' ? 'UPI' : (data.paymentMethod || 'COD');
     const scheduledAt = data.scheduledAt || new Date().toISOString();
-    const userLat = Number(data.userLat) || 17.4485;
-    const userLng = Number(data.userLng) || 78.3748;
+    const userLat = Number(data.userLat);
+    const userLng = Number(data.userLng);
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLng)
+        || Math.abs(userLat) > 90 || Math.abs(userLng) > 180
+        || (userLat === 0 && userLng === 0)) {
+      throw new ApiError('Select the real service location on the map before booking.', 400);
+    }
 
     let serviceId = data.serviceId;
     if (!UUID_REGEX.test(serviceId)) {
@@ -1251,6 +1280,9 @@ export const bookingApi = {
       if (data.recipientAddress) cleanedPayload.recipientAddress = data.recipientAddress;
     }
 
+    if (data.guestCheckout) {
+      return bookingApi.createGuestBooking(cleanedPayload, idempotencyKey);
+    }
     return request('/bookings', {
       method: 'POST',
       body: JSON.stringify(cleanedPayload),
@@ -1494,7 +1526,7 @@ export const trackingApi = {
     bookingId: string,
     signal?: AbortSignal,
   ): Promise<TrackingLocationResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const res = await fetchWithTimeout(
       `${TRACKING_BASE_URL}/tracking/latest/${encodeURIComponent(bookingId)}`,
       { headers, signal },
@@ -1515,7 +1547,7 @@ export const trackingApi = {
     customerLng: number,
     signal?: AbortSignal,
   ): Promise<TrackingDistanceResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const params = new URLSearchParams({
       bookingId,
       customerLat: String(customerLat),
@@ -1565,7 +1597,7 @@ export const trackingApi = {
    */
   getTrackingSnapshot: async (bookingId: string, signal?: AbortSignal): Promise<TrackingSnapshot | null> => {
     try {
-      const headers = await getAuthHeaders();
+      const headers = await getAuthHeaders(true, bookingId);
       const res = await fetchWithTimeout(
         // Core-owned endpoint via the non-v1 alias: today's production nginx sends /api/v1/tracking/{id} to the
         // tracking service (404) but /api/... to the core; the updated nginx config routes both to the core.
@@ -1594,7 +1626,7 @@ export const trackingApi = {
     reason: BookingRouteReason,
     signal?: AbortSignal,
   ): Promise<BookingRouteResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const res = await fetchWithTimeout(
       `${TRACKING_BASE_URL}/tracking/${encodeURIComponent(bookingId)}/route?reason=${reason}`,
       { headers, signal },
