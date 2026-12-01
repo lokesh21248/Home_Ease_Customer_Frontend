@@ -39,9 +39,13 @@ test('new verified customers receive authenticated state before returning', () =
   assert.match(verify, /AsyncStorage\.setItem\(STORAGE_KEYS\.TOKEN, data\.token\)/);
 });
 
-test('auth layout does not erase return-to-booking navigation on successful OTP', () => {
+test('auth layout redirects to home only when SMS login is disabled', () => {
   const layout = read('app/(auth)/_layout.tsx');
-  assert.doesNotMatch(layout, /Redirect href="\/\(tabs\)"/);
+  const flags = read('src/config/features.ts');
+  const auth = read('src/context/AuthContext.tsx');
+  assert.match(layout, /if \(!CUSTOMER_AUTH_ENABLED\)/);
+  assert.match(flags, /EXPO_PUBLIC_CUSTOMER_AUTH_ENABLED/);
+  assert.match(auth, /if \(!CUSTOMER_AUTH_ENABLED\)/);
 });
 
 test('slot discovery, hold, release are public before customer phone verification', () => {

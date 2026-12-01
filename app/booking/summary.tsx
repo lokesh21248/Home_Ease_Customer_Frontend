@@ -465,6 +465,7 @@ export default function SummaryScreen() {
     const numericLng = userLng;
 
     const payload: BookingRequest = {
+      guestCheckout: guest,
       serviceId,
       subServices,
       addons: addons.length > 0 ? addons : undefined,
@@ -506,7 +507,9 @@ export default function SummaryScreen() {
 
     try {
       // Send confirmed booking address to backend
-      await ensureGuestSession();
+      // Guest checkout receives a booking-scoped token from /guest/bookings.
+      // Never create a full customer session just to place an anonymous booking.
+      if (!guest) await ensureGuestSession();
       if (!guest && !isForFriend && cart.selectedAddress) {
         sendBookingAddressToBackend({
           label: cart.selectedAddress.title || 'Delivery Address',

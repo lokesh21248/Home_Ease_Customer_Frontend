@@ -22,6 +22,16 @@ export const STORAGE_KEYS = {
   FCM_TOKEN: '@homeease/fcmToken',
 } as const;
 
+// A booking-only credential never replaces a customer's full account session.
+const guestBookingTokenKey = (id: string) => '@homeease/guest-booking/' + id;
+
+async function saveGuestBookingToken(bookingId: string, token: string): Promise<void> {
+  if (!bookingId || !token || token.split('.').length !== 3 || isJwtTokenExpired(token)) {
+    throw new ApiError('Guest booking returned an invalid tracking credential.', 502);
+  }
+  await AsyncStorage.setItem(guestBookingTokenKey(bookingId), token);
+}
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 export interface AuthResponse {
   token: string;
@@ -206,6 +216,7 @@ export function generateUUID(): string {
 }
 
 export interface BookingRequest {
+  guestCheckout?: boolean;
   serviceId: string;
   subServices: { subServiceId: string; quantity: number }[];
   addons?: { addonId: string; quantity: number }[];
@@ -366,25 +377,28 @@ export function isJwtTokenExpired(token: string | null | undefined): boolean {
   }
 }
 
-export async function getAuthHeaders(requiresAuth = true): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
+export async function getAuthHeaders(requiresAuth = true, bookingId?: string): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (!requiresAuth) return headers;
 
-  if (requiresAuth) {
-    let [token, userId] = await Promise.all([
-      AsyncStorage.getItem(STORAGE_KEYS.TOKEN),
-      AsyncStorage.getItem(STORAGE_KEYS.USER_ID),
-    ]);
-
-    if (!token || token.split('.').length !== 3 || isJwtTokenExpired(token) || !userId) {
-      throw new ApiError('Please sign in before accessing this booking.', 401);
+  // Prefer the token issued for this specific booking. No X-User-Id override.
+  if (bookingId) {
+    const scopedToken = await AsyncStorage.getItem(guestBookingTokenKey(bookingId));
+    if (scopedToken && scopedToken.split('.').length === 3 && !isJwtTokenExpired(scopedToken)) {
+      headers.Authorization = 'Bearer ' + scopedToken;
+      return headers;
     }
-
-    headers.Authorization = `Bearer ${token}`;
-    headers['X-User-Id'] = userId;
   }
 
+  const [token, userId] = await Promise.all([
+    AsyncStorage.getItem(STORAGE_KEYS.TOKEN),
+    AsyncStorage.getItem(STORAGE_KEYS.USER_ID),
+  ]);
+  if (!token || token.split('.').length !== 3 || isJwtTokenExpired(token) || !userId) {
+    throw new ApiError('This booking needs a valid customer or booking-scoped session.', 401);
+  }
+  headers.Authorization = 'Bearer ' + token;
+  headers['X-User-Id'] = userId;
   return headers;
 }
 
@@ -415,7 +429,8 @@ async function request<T>(
   options: RequestInit & { silent?: boolean; timeoutMs?: number; idempotencyKey?: string } = {},
   requiresAuth = true,
 ): Promise<T> {
-  const headers = await getAuthHeaders(requiresAuth);
+  const bookingPath = endpoint.match(/^\/bookings\/([0-9a-f-]{36})(?:\/|$|\?)/i);
+  const headers = await getAuthHeaders(requiresAuth, bookingPath?.[1]);
   const url = `${BASE_URL}${endpoint}`;
   const isSilent = Boolean((options as any)?.silent);
   const timeoutMs =
@@ -942,6 +957,22 @@ export const bookingApi = {
     }
   },
 
+  createGuestBooking: async (payload: Record<string, unknown>, idempotencyKey: string): Promise<Booking> => {
+    if (payload.paymentMethod !== 'COD') {
+      throw new ApiError('Guest booking supports cash on delivery only.', 400);
+    }
+    const response = await request<{ booking: Booking; accessToken: string }>(
+      '/guest/bookings',
+      { method: 'POST', body: JSON.stringify(payload), timeoutMs: 60000, idempotencyKey },
+      false,
+    );
+    if (!response?.booking?.bookingId || !response.accessToken) {
+      throw new ApiError('Guest booking response is missing booking details or a token.', 502);
+    }
+    await saveGuestBookingToken(response.booking.bookingId, response.accessToken);
+    return response.booking;
+  },
+
   createInstantBooking: (data: BookingRequest): Promise<Booking> => {
     return bookingApi.createBooking({
       ...data,
@@ -959,8 +990,13 @@ export const bookingApi = {
       throw new ApiError(400, 'Location Not Serviceable: A valid 6-digit PIN code is required to place a booking.');
     }
     const paymentMethod = data.paymentMethod === 'WALLET' ? 'UPI' : (data.paymentMethod || 'COD');
-    const userLat = Number(data.userLat) || 17.4485;
-    const userLng = Number(data.userLng) || 78.3748;
+    const userLat = Number(data.userLat);
+    const userLng = Number(data.userLng);
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLng)
+        || Math.abs(userLat) > 90 || Math.abs(userLng) > 180
+        || (userLat === 0 && userLng === 0)) {
+      throw new ApiError('Select the real service location on the map before booking.', 400);
+    }
 
     let serviceId = data.serviceId;
     if (!UUID_REGEX.test(serviceId)) {
@@ -994,6 +1030,8 @@ export const bookingApi = {
       paymentMethod,
       pincode: cleanedPin,
       subServices,
+      bookingType: 'SCHEDULED',
+      scheduledAt: data.scheduledAt,
       scheduledDate: data.scheduledDate,
       timeSlot: data.timeSlot,
     };
@@ -1039,6 +1077,9 @@ export const bookingApi = {
       if (data.recipientAddress) scheduledPayload.recipientAddress = data.recipientAddress;
     }
 
+    if (data.guestCheckout) {
+      return bookingApi.createGuestBooking(scheduledPayload, idempotencyKey);
+    }
     return request('/bookings/scheduled', {
       method: 'POST',
       body: JSON.stringify(scheduledPayload),
@@ -1149,8 +1190,13 @@ export const bookingApi = {
     }
     const paymentMethod = data.paymentMethod === 'WALLET' ? 'UPI' : (data.paymentMethod || 'COD');
     const scheduledAt = data.scheduledAt || new Date().toISOString();
-    const userLat = Number(data.userLat) || 17.4485;
-    const userLng = Number(data.userLng) || 78.3748;
+    const userLat = Number(data.userLat);
+    const userLng = Number(data.userLng);
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLng)
+        || Math.abs(userLat) > 90 || Math.abs(userLng) > 180
+        || (userLat === 0 && userLng === 0)) {
+      throw new ApiError('Select the real service location on the map before booking.', 400);
+    }
 
     let serviceId = data.serviceId;
     if (!UUID_REGEX.test(serviceId)) {
@@ -1236,6 +1282,9 @@ export const bookingApi = {
       if (data.recipientAddress) cleanedPayload.recipientAddress = data.recipientAddress;
     }
 
+    if (data.guestCheckout) {
+      return bookingApi.createGuestBooking(cleanedPayload, idempotencyKey);
+    }
     return request('/bookings', {
       method: 'POST',
       body: JSON.stringify(cleanedPayload),
@@ -1248,10 +1297,16 @@ export const bookingApi = {
     try {
       return await request('/bookings/my-bookings', { silent: true } as any);
     } catch (err: any) {
-      if (err?.status === 401 || err?.status === 403) {
-        return [];
-      }
-      throw err;
+      if (err?.status !== 401 && err?.status !== 403) throw err;
+      // Guest checkout has no global account token. Query only bookings whose
+      // individual access tokens are stored on this device.
+      const keys = await AsyncStorage.getAllKeys();
+      const prefix = '@homeease/guest-booking/';
+      const ids = keys.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+      const results = await Promise.allSettled(ids.map((id) => bookingApi.getBookingById(id)));
+      return results
+        .filter((r): r is PromiseFulfilledResult<Booking> => r.status === 'fulfilled')
+        .map((r) => r.value);
     }
   },
 
@@ -1479,7 +1534,7 @@ export const trackingApi = {
     bookingId: string,
     signal?: AbortSignal,
   ): Promise<TrackingLocationResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const res = await fetchWithTimeout(
       `${TRACKING_BASE_URL}/tracking/latest/${encodeURIComponent(bookingId)}`,
       { headers, signal },
@@ -1500,7 +1555,7 @@ export const trackingApi = {
     customerLng: number,
     signal?: AbortSignal,
   ): Promise<TrackingDistanceResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const params = new URLSearchParams({
       bookingId,
       customerLat: String(customerLat),
@@ -1550,7 +1605,7 @@ export const trackingApi = {
    */
   getTrackingSnapshot: async (bookingId: string, signal?: AbortSignal): Promise<TrackingSnapshot | null> => {
     try {
-      const headers = await getAuthHeaders();
+      const headers = await getAuthHeaders(true, bookingId);
       const res = await fetchWithTimeout(
         // Core-owned endpoint via the non-v1 alias: today's production nginx sends /api/v1/tracking/{id} to the
         // tracking service (404) but /api/... to the core; the updated nginx config routes both to the core.
@@ -1579,7 +1634,7 @@ export const trackingApi = {
     reason: BookingRouteReason,
     signal?: AbortSignal,
   ): Promise<BookingRouteResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const res = await fetchWithTimeout(
       `${TRACKING_BASE_URL}/tracking/${encodeURIComponent(bookingId)}/route?reason=${reason}`,
       { headers, signal },
