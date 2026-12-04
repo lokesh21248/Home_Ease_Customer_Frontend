@@ -23,6 +23,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   bookingApi,
+  cartApi,
   userApi,
   servicesApi,
   BookingRequest,
@@ -75,7 +76,15 @@ export default function SummaryScreen() {
   const guest = !isAuthenticated || Boolean(user?.phoneNumber?.startsWith('g:'));
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
-  const { cart, setCoupon, setPaymentMethod, setAddress, clearCart } = useCart();
+  const {
+    cart,
+    setCoupon,
+    setPaymentMethod,
+    setAddress,
+    updateQuantity,
+    removeServiceFromCart,
+    clearCart,
+  } = useCart();
   const userLoc = useUserLocation();
   const { balance, deductMoney } = useWallet();
 
@@ -108,48 +117,94 @@ export default function SummaryScreen() {
   const primaryCartItem = cart.items[0];
 
   useEffect(() => {
-    if (!primaryServiceId || !UUID_REGEX.test(primaryServiceId)) {
+    const itemsToQuote = cart.items.length > 0
+      ? cart.items.filter((item) => UUID_REGEX.test(item.serviceId))
+      : [];
+
+    if (itemsToQuote.length === 0 && (!primaryServiceId || !UUID_REGEX.test(primaryServiceId))) {
       setServerQuote(null);
       return;
     }
+
     let active = true;
     setQuoteLoading(true);
-    const addonInputs = cart.items.flatMap((i) =>
-      i.selectedAddons
-        .filter((a) => UUID_REGEX.test(a.addon.addonId))
-        .map((a) => ({ addonId: a.addon.addonId, quantity: Math.max(1, Number(a.quantity) || 1) }))
-    );
 
-    servicesApi
-      .quoteService(primaryServiceId, {
-        quantity: Math.max(1, Number(primaryCartItem?.quantity) || 1),
-        durationId: primaryCartItem?.durationId,
-        packageId: primaryCartItem?.packageId,
-        subServiceId: primaryCartItem?.legacySubServiceId,
-        addons: addonInputs.length > 0 ? addonInputs : undefined,
-        couponCode: cart.coupon?.code || undefined,
-      })
-      .then((res) => {
-        if (active) setServerQuote(res);
-      })
-      .catch(() => {
-        if (active) setServerQuote(null);
-      })
-      .finally(() => {
-        if (active) setQuoteLoading(false);
-      });
+    if (itemsToQuote.length <= 1) {
+      const targetItem = itemsToQuote[0] || primaryCartItem;
+      const targetId = targetItem?.serviceId || primaryServiceId;
+      const addonInputs = (targetItem?.selectedAddons || [])
+        .filter((a) => UUID_REGEX.test(a.addon.addonId))
+        .map((a) => ({ addonId: a.addon.addonId, quantity: Math.max(1, Number(a.quantity) || 1) }));
+
+      servicesApi
+        .quoteService(targetId, {
+          quantity: Math.max(1, Number(targetItem?.quantity) || 1),
+          durationId: targetItem?.durationId,
+          packageId: targetItem?.packageId,
+          subServiceId: targetItem?.legacySubServiceId,
+          addons: addonInputs.length > 0 ? addonInputs : undefined,
+          couponCode: cart.coupon?.code || undefined,
+        })
+        .then((res) => {
+          if (active) setServerQuote(res);
+        })
+        .catch(() => {
+          if (active) setServerQuote(null);
+        })
+        .finally(() => {
+          if (active) setQuoteLoading(false);
+        });
+    } else {
+      Promise.all(
+        itemsToQuote.map((item) =>
+          servicesApi.quoteService(item.serviceId, {
+            quantity: Math.max(1, Number(item.quantity) || 1),
+            durationId: item.durationId,
+            packageId: item.packageId,
+            subServiceId: item.legacySubServiceId,
+            addons: item.selectedAddons
+              .filter((a) => UUID_REGEX.test(a.addon.addonId))
+              .map((a) => ({ addonId: a.addon.addonId, quantity: Math.max(1, Number(a.quantity) || 1) })),
+          })
+        )
+      )
+        .then((quotes) => {
+          if (!active) return;
+          const baseSubtotal = quotes.reduce((s, q) => s + Number(q.baseSubtotal || 0), 0);
+          const addonTotal = quotes.reduce((s, q) => s + Number(q.addonTotal || 0), 0);
+          const platformFee = quotes.reduce((s, q) => s + Number(q.platformFee || 0), 0);
+          const taxAmount = quotes.reduce((s, q) => s + Number(q.taxAmount || 0), 0);
+          const discountAmount = Math.min(baseSubtotal, Number(cart.coupon?.discountAmount || 0));
+          const totalPayable = Math.max(0, baseSubtotal + addonTotal + platformFee + taxAmount - discountAmount);
+          const estimatedMinutes = quotes.reduce((s, q) => s + Number(q.estimatedMinutes || 60), 0);
+          setServerQuote({
+            ...quotes[0],
+            baseSubtotal,
+            addonTotal,
+            platformFee,
+            taxAmount,
+            discountAmount,
+            totalPayable,
+            estimatedMinutes,
+          });
+        })
+        .catch(() => {
+          if (active) setServerQuote(null);
+        })
+        .finally(() => {
+          if (active) setQuoteLoading(false);
+        });
+    }
 
     return () => {
       active = false;
     };
   }, [
     primaryServiceId,
-    primaryCartItem?.quantity,
-    primaryCartItem?.durationId,
-    primaryCartItem?.packageId,
-    primaryCartItem?.legacySubServiceId,
+    primaryCartItem,
     cart.items,
     cart.coupon?.code,
+    cart.coupon?.discountAmount,
   ]);
 
   useEffect(() => {
@@ -582,7 +637,48 @@ export default function SummaryScreen() {
       }
 
       let booking: any;
-      if (cart.bookingType === 'INSTANT') {
+      if (cart.items.length > 1) {
+        if (guest) {
+          setBookingLoading(false);
+          isSubmittingRef.current = false;
+          Alert.alert(
+            'Multiple Services Selected',
+            'Please sign in to check out multiple different services together, or remove extra items below to place a single-service guest booking.'
+          );
+          return;
+        }
+        await cartApi.clearCart().catch(() => null);
+        for (const item of cart.items) {
+          await cartApi.addToCart({
+            serviceId: item.serviceId,
+            durationId: item.durationId,
+            packageId: item.packageId,
+            subServiceId: item.legacySubServiceId,
+            quantity: Math.max(1, Number(item.quantity) || 1),
+          });
+        }
+        const slotText = cart.selectedSlot?.time || '09:00 AM - 10:00 AM';
+        booking = await cartApi.checkout({
+          bookingType: cart.bookingType,
+          userLat: numericLat,
+          userLng: numericLng,
+          address: isForFriend
+            ? `${targetAddressLine}, ${targetCity} (${targetPincode})`
+            : `${targetAddressLine}, ${targetCity}`,
+          pincode: targetPincode,
+          paymentMethod: cart.paymentMethod || 'COD',
+          ...(cart.bookingType === 'SCHEDULED' ? { scheduledDate, timeSlot: slotText } : {}),
+          ...(cart.coupon ? { couponCode: cart.coupon.code } : {}),
+          ...(isForFriend
+            ? {
+                isForFriend: true,
+                recipientName: recipientName.trim(),
+                recipientPhone: recipientPhone.trim().replace(/[\s-]/g, ''),
+              }
+            : {}),
+          idempotencyKey: idempotencyKeyRef.current,
+        });
+      } else if (cart.bookingType === 'INSTANT') {
         booking = await bookingApi.createInstantBooking({
           ...payload,
           bookingType: 'INSTANT',
@@ -691,34 +787,69 @@ export default function SummaryScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Services */}
-        <SectionCard title="Selected Service">
+        <SectionCard title={cart.items.length > 1 ? `Selected Services (${cart.items.length})` : 'Selected Service'}>
           {cart.items.length > 0 ? (
-            cart.items.map((item) => (
-              <View key={`${item.serviceId}-${item.legacySubServiceId || 'default'}`} style={styles.serviceRow}>
-                <View style={styles.serviceRowLeft}>
-                  <Text style={styles.serviceRowName}>
-                    {item.serviceName}
-                    {item.quantity > 1 ? ` × ${item.quantity}` : ''}
+            <>
+              {cart.items.map((item) => (
+                <View key={`${item.serviceId}-${item.legacySubServiceId || 'default'}`} style={styles.serviceRow}>
+                  <View style={styles.serviceRowLeft}>
+                    <Text style={styles.serviceRowName}>
+                      {item.serviceName}
+                      {item.quantity > 1 ? ` × ${item.quantity}` : ''}
+                    </Text>
+                    {item.durationLabel || item.packageName ? (
+                      <Text style={styles.serviceRowAddons}>
+                        {[item.packageName, item.durationLabel].filter(Boolean).join(' • ')}
+                      </Text>
+                    ) : null}
+                    {item.selectedAddons.length > 0 && (
+                      <Text style={styles.serviceRowAddons}>
+                        +{item.selectedAddons.map((a) => a.addon.name).join(', ')}
+                      </Text>
+                    )}
+                    <View style={styles.cartQtyRow}>
+                      <Pressable
+                        style={styles.cartQtyBtn}
+                        onPress={() =>
+                          item.quantity > 1
+                            ? updateQuantity(item.serviceId, item.quantity - 1)
+                            : removeServiceFromCart(item.serviceId)
+                        }
+                      >
+                        <Text style={styles.cartQtyBtnText}>−</Text>
+                      </Pressable>
+                      <Text style={styles.cartQtyValue}>{item.quantity}</Text>
+                      <Pressable
+                        style={styles.cartQtyBtn}
+                        onPress={() => updateQuantity(item.serviceId, item.quantity + 1)}
+                      >
+                        <Text style={styles.cartQtyBtnText}>+</Text>
+                      </Pressable>
+                      {cart.items.length > 1 && (
+                        <Pressable
+                          style={styles.cartRemoveBtn}
+                          onPress={() => removeServiceFromCart(item.serviceId)}
+                        >
+                          <Text style={styles.cartRemoveText}>Remove</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                  <Text style={styles.serviceRowPrice}>
+                    ₹{(
+                      item.unitPrice * item.quantity +
+                      item.selectedAddons.reduce((s, a) => s + a.addon.price * a.quantity, 0)
+                    ).toLocaleString('en-IN')}
                   </Text>
-                  {item.durationLabel || item.packageName ? (
-                    <Text style={styles.serviceRowAddons}>
-                      {[item.packageName, item.durationLabel].filter(Boolean).join(' • ')}
-                    </Text>
-                  ) : null}
-                  {item.selectedAddons.length > 0 && (
-                    <Text style={styles.serviceRowAddons}>
-                      +{item.selectedAddons.map((a) => a.addon.name).join(', ')}
-                    </Text>
-                  )}
                 </View>
-                <Text style={styles.serviceRowPrice}>
-                  ₹{(
-                    item.unitPrice * item.quantity +
-                    item.selectedAddons.reduce((s, a) => s + a.addon.price * a.quantity, 0)
-                  ).toLocaleString('en-IN')}
-                </Text>
-              </View>
-            ))
+              ))}
+              <Pressable
+                style={styles.addMoreServicesLink}
+                onPress={() => router.push('/(tabs)/categories')}
+              >
+                <Text style={styles.addMoreServicesText}>+ Add another service</Text>
+              </Pressable>
+            </>
           ) : cart.selectedService ? (
             <View style={styles.serviceRow}>
               <View style={styles.serviceRowLeft}>
@@ -1176,6 +1307,58 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamily.semiBold,
     fontSize: Typography.fontSize.base,
     color: Colors.primary,
+  },
+  cartQtyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  cartQtyBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cartQtyBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+  },
+  cartQtyValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    minWidth: 16,
+    textAlign: 'center',
+  },
+  cartRemoveBtn: {
+    marginLeft: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#FEE2E2',
+  },
+  cartRemoveText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#B91C1C',
+  },
+  addMoreServicesLink: {
+    marginTop: 4,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  addMoreServicesText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#155EEF',
   },
   infoRow: {
     flexDirection: 'row',

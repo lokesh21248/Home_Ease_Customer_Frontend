@@ -344,8 +344,15 @@ export default function TrackingScreen() {
     if (!id) return;
     setIsRetryingSearch(true);
     try {
-      const effLat = destLat ?? customerGps?.latitude ?? 17.4485;
-      const effLng = destLng ?? customerGps?.longitude ?? 78.3748;
+      const effLat = destLat ?? customerGps?.latitude;
+      const effLng = destLng ?? customerGps?.longitude;
+      if (!isValidCoordinate(effLat, effLng)) {
+        Alert.alert(
+          'Location Required',
+          'Could not determine your exact service coordinates to search nearby partners. Please confirm your location first.'
+        );
+        return;
+      }
       const result = await bookingApi.retryMatching(id, effLat, effLng);
       if (result.status === 'CANDIDATES_ALERTED' || (result as any).status === 'DISPATCHING') {
         Alert.alert(

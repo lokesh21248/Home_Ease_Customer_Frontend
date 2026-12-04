@@ -48,7 +48,13 @@ export default function ServiceDetailsScreen() {
   const serviceId = String(id || '').trim();
   const insets = useSafeAreaInsets();
   const { t } = useLanguage();
-  const { selectServiceForBooking } = useCart();
+  const {
+    selectServiceForBooking,
+    addServiceToCart,
+    removeServiceFromCart,
+    isServiceSelected,
+  } = useCart();
+  const inCart = Boolean(serviceId && isServiceSelected(serviceId));
 
   const {
     data: serviceDetail,
@@ -261,6 +267,26 @@ export default function ServiceDetailsScreen() {
     } catch {
       // ignore
     }
+  };
+
+  const handleToggleAddToCart = () => {
+    if (!serviceDetail || isServiceUnavailable) return;
+    if (inCart) {
+      removeServiceFromCart(serviceDetail.serviceId);
+      return;
+    }
+    addServiceToCart(serviceDetail, {
+      quantity,
+      unitPrice: baseUnitPrice,
+      estimatedMinutes,
+      durationId: selectedDuration?.durationId,
+      durationLabel: selectedDuration?.label,
+      packageId: selectedPackage?.packageId,
+      packageName: selectedPackage?.name,
+      subService: selectedLegacySub || undefined,
+      addons: selectedAddons,
+      bookingType: supportsInstant ? 'INSTANT' : 'SCHEDULED',
+    });
   };
 
   const handleBookNow = () => {
@@ -661,6 +687,28 @@ export default function ServiceDetailsScreen() {
             {quoteLoading ? <ActivityIndicator size="small" color={PRIMARY_BLUE} /> : null}
           </View>
         </View>
+
+        <TouchableOpacity
+          style={[
+            styles.addCartBtn,
+            inCart && styles.addCartBtnActive,
+            isServiceUnavailable && styles.addCartBtnDisabled,
+          ]}
+          onPress={handleToggleAddToCart}
+          disabled={isServiceUnavailable}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel={inCart ? t('inCart') : t('addToCart')}
+        >
+          <Ionicons
+            name={inCart ? 'checkmark-circle' : 'cart-outline'}
+            size={16}
+            color={inCart ? '#15803D' : PRIMARY_BLUE}
+          />
+          <Text style={[styles.addCartBtnText, inCart && styles.addCartBtnTextActive]}>
+            {inCart ? t('inCart') : t('addToCart')}
+          </Text>
+        </TouchableOpacity>
 
         <TouchableOpacity
           style={[styles.bookNowBtn, isServiceUnavailable && styles.bookNowBtnDisabled]}
@@ -1064,6 +1112,34 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '800',
     color: '#0F172A',
+  },
+  addCartBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderWidth: 1.5,
+    borderColor: PRIMARY_BLUE,
+    backgroundColor: '#EFF4FF',
+    borderRadius: 14,
+    paddingVertical: 13,
+    paddingHorizontal: 12,
+    minHeight: 50,
+  },
+  addCartBtnActive: {
+    borderColor: '#16A34A',
+    backgroundColor: '#DCFCE7',
+  },
+  addCartBtnDisabled: {
+    opacity: 0.5,
+  },
+  addCartBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: PRIMARY_BLUE,
+  },
+  addCartBtnTextActive: {
+    color: '#15803D',
   },
   bookNowBtn: {
     flex: 1,

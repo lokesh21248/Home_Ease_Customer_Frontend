@@ -16,7 +16,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { BookableService } from '../../src/api/client';
+import { CartSummaryBar } from '../../src/components/common/CartSummaryBar';
 import { getHeaderTopPadding, getScrollBottomPadding } from '../../src/constants/layout';
+import { useCart } from '../../src/context/CartContext';
 import { useServices } from '../../src/hooks/useServices';
 import { useLanguage } from '../../src/i18n';
 
@@ -44,6 +46,7 @@ export default function AllServicesScreen() {
   const { width: screenWidth } = useWindowDimensions();
   const { bookingType: initialBookingType } = useLocalSearchParams<{ bookingType?: string }>();
   const { language, toggleLanguage, t } = useLanguage();
+  const { cart, addServiceToCart, removeServiceFromCart, isServiceSelected } = useCart();
 
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>(() => {
@@ -191,7 +194,7 @@ export default function AllServicesScreen() {
           columnWrapperStyle={styles.columnWrapper}
           contentContainerStyle={[
             styles.listContent,
-            { paddingBottom: bottomScrollPadding },
+            { paddingBottom: bottomScrollPadding + (cart.items.length > 0 ? 78 : 0) },
           ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -210,6 +213,7 @@ export default function AllServicesScreen() {
             const supportsInstant =
               !item.bookingTypes ||
               item.bookingTypes.map((bt) => String(bt).toUpperCase()).includes('INSTANT');
+            const inCart = isServiceSelected(item.serviceId);
 
             return (
               <Pressable
@@ -264,9 +268,29 @@ export default function AllServicesScreen() {
                     <Text style={styles.priceText} numberOfLines={1}>
                       {priceLabel}
                     </Text>
-                    <View style={styles.bookBtn}>
-                      <Text style={styles.bookBtnText}>{t('bookNow')}</Text>
-                    </View>
+                    <Pressable
+                      style={[styles.cartChip, inCart && styles.cartChipActive]}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        if (inCart) {
+                          removeServiceFromCart(item.serviceId);
+                        } else {
+                          addServiceToCart(item);
+                        }
+                      }}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={inCart ? t('inCart') : t('addToCart')}
+                    >
+                      <Ionicons
+                        name={inCart ? 'checkmark' : 'add'}
+                        size={14}
+                        color={inCart ? '#15803D' : PRIMARY_BLUE}
+                      />
+                      <Text style={[styles.cartChipText, inCart && styles.cartChipTextActive]}>
+                        {inCart ? t('inCart') : 'Cart'}
+                      </Text>
+                    </Pressable>
                   </View>
                 </View>
               </Pressable>
@@ -292,6 +316,8 @@ export default function AllServicesScreen() {
           }
         />
       )}
+
+      <CartSummaryBar bottomOffset={12} />
     </View>
   );
 }
@@ -505,6 +531,30 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  cartChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderWidth: 1.2,
+    borderColor: PRIMARY_BLUE,
+    backgroundColor: '#EFF4FF',
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    minHeight: 32,
+  },
+  cartChipActive: {
+    borderColor: '#16A34A',
+    backgroundColor: '#DCFCE7',
+  },
+  cartChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: PRIMARY_BLUE,
+  },
+  cartChipTextActive: {
+    color: '#15803D',
   },
   centerContainer: {
     flex: 1,

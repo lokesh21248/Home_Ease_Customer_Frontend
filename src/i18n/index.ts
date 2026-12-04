@@ -58,6 +58,11 @@ const TRANSLATIONS: Record<AppLanguage, Record<string, string>> = {
     tabProfile: 'Profile',
     clearSearch: 'Clear search',
     emptySearchSub: 'Try another keyword or clear your filter to browse all services.',
+    addToCart: 'Add to Cart',
+    inCart: 'In Cart',
+    viewCartCheckout: 'Continue',
+    serviceInCart: 'service in cart',
+    servicesInCart: 'services in cart',
   },
   te: {
     brandName: 'హోమ్‌ఈజ్',
@@ -111,6 +116,11 @@ const TRANSLATIONS: Record<AppLanguage, Record<string, string>> = {
     tabProfile: 'ప్రొఫైల్',
     clearSearch: 'శోధన క్లియర్ చేయండి',
     emptySearchSub: 'మరో పదంతో వెతకండి లేదా అన్ని సేవలను చూడండి.',
+    addToCart: 'కార్ట్‌లో వేయండి',
+    inCart: 'కార్ట్‌లో ఉంది',
+    viewCartCheckout: 'కొనసాగండి',
+    serviceInCart: 'సేవ కార్ట్‌లో ఉంది',
+    servicesInCart: 'సేవలు కార్ట్‌లో ఉన్నాయి',
   },
 };
 

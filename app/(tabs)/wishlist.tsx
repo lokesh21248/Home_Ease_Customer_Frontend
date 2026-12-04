@@ -21,29 +21,29 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Colors, Typography, Spacing, Shadows } from '../../src/constants/theme';
 import { LayoutConstants, getScrollBottomPadding, getHeaderTopPadding } from '../../src/constants/layout';
-import { catalogApi, ServiceCategory } from '../../src/api/client';
+import { BookableService, servicesApi } from '../../src/api/client';
 
 const WISHLIST_STORAGE_KEY = '@homeease/wishlist_ids';
 const PRIMARY_BLUE = LayoutConstants.BRAND_BLUE;
 
 export default function WishlistScreen() {
   const insets = useSafeAreaInsets();
-  const [categories, setCategories] = useState<ServiceCategory[]>([]);
+  const [services, setServices] = useState<BookableService[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
-      const [cats, storedFavsRaw] = await Promise.all([
-        catalogApi.getCategories().catch(() => []),
+      const [allServices, storedFavsRaw] = await Promise.all([
+        servicesApi.getServices().catch(() => [] as BookableService[]),
         AsyncStorage.getItem(WISHLIST_STORAGE_KEY),
       ]);
       const storedFavs: string[] = storedFavsRaw ? JSON.parse(storedFavsRaw) : [];
-      setCategories(cats.filter((c) => c.isActive));
+      setServices(allServices.filter((s) => s.isActive !== false));
       setFavoriteIds(storedFavs);
     } catch {
-      setCategories([]);
+      setServices([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -63,15 +63,14 @@ export default function WishlistScreen() {
     await AsyncStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(updated));
   };
 
-  const handleItemPress = (item: ServiceCategory) => {
+  const handleItemPress = (item: BookableService) => {
     router.push({
       pathname: '/service/[id]',
-      params: { id: item.serviceId, name: item.name },
+      params: { id: item.serviceId, name: item.name, image: item.imageUrl || undefined },
     });
   };
 
-  // Favorited categories
-  const wishlistItems = categories.filter((c) => favoriteIds.includes(c.serviceId));
+  const wishlistItems = services.filter((s) => favoriteIds.includes(s.serviceId));
 
   const headerTopPadding = getHeaderTopPadding(insets.top, 10);
   const bottomScrollPadding = getScrollBottomPadding(insets.bottom);
@@ -137,8 +136,17 @@ export default function WishlistScreen() {
                   <Text style={styles.cardDesc} numberOfLines={2}>{item.description}</Text>
                 ) : null}
                 <View style={styles.ratingRow}>
-                  <Ionicons name="star" size={13} color="#F59E0B" />
-                  <Text style={styles.ratingText}>4.8 (120+ reviews)</Text>
+                  <Text style={styles.ratingText}>
+                    {Number(item.basePrice ?? item.startingPrice ?? 0) > 0
+                      ? `₹${Math.round(Number(item.basePrice ?? item.startingPrice ?? 0))} • ~${item.estimatedMinutes || 60} mins`
+                      : `~${item.estimatedMinutes || 60} mins`}
+                  </Text>
+                  {typeof item.rating === 'number' && item.rating > 0 ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 8 }}>
+                      <Ionicons name="star" size={13} color="#F59E0B" />
+                      <Text style={styles.ratingText}>{item.rating.toFixed(1)}</Text>
+                    </View>
+                  ) : null}
                 </View>
               </View>
 

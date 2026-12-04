@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HomeHeroSection } from './HomeHeroSection';
 import { ExploreServicesGrid } from './ExploreServicesGrid';
 import { HomeRecentBookings } from './HomeRecentBookings';
+import { CartSummaryBar } from '../common/CartSummaryBar';
 import { useServices, useFeaturedServices } from '../../hooks/useServices';
 import { useMyBookings } from '../../hooks/useMyBookings';
 import { useCart } from '../../context/CartContext';
@@ -135,7 +136,10 @@ export function HomeScreen() {
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomScrollPadding }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: bottomScrollPadding + (cart.items.length > 0 ? 78 : 0) },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         refreshControl={
@@ -171,6 +175,8 @@ export function HomeScreen() {
           onClearSearch={() => setSearchQuery('')}
         />
       </ScrollView>
+
+      <CartSummaryBar bottomOffset={12} />
     </View>
   );
 }

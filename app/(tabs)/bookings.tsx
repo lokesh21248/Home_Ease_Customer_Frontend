@@ -18,7 +18,6 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { router } from 'expo-router';
-import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
@@ -73,10 +72,9 @@ function BookingCard({
   return (
     <Pressable style={styles.bookingCard} onPress={onPress}>
       <View style={styles.cardHeader}>
-        <Image 
-          source={{ uri: 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=200&h=200&fit=crop' }} 
-          style={styles.serviceImage} 
-        />
+        <View style={[styles.serviceImage, { backgroundColor: '#EEF4FF', alignItems: 'center', justifyContent: 'center' }]}>
+          <Ionicons name="construct-outline" size={22} color={PRIMARY_BLUE} />
+        </View>
         <View style={styles.cardHeaderInfo}>
           <Text style={styles.bookingService} numberOfLines={1}>{booking.serviceName}</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 3 }}>

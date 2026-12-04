@@ -12,6 +12,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { BookableService } from '../../api/client';
+import { useCart } from '../../context/CartContext';
 import { useLanguage } from '../../i18n';
 
 export interface ExploreServicesGridProps {
@@ -45,11 +46,15 @@ function formatPriceLabel(
 function ServiceGridCard({
   service,
   cardWidth,
+  inCart,
   onPress,
+  onToggleCart,
 }: {
   service: BookableService;
   cardWidth: number;
+  inCart: boolean;
   onPress: (svc: BookableService) => void;
+  onToggleCart: (svc: BookableService) => void;
 }) {
   const { t } = useLanguage();
   const displayPrice = Number(service.basePrice ?? service.startingPrice ?? 0);
@@ -117,9 +122,25 @@ function ServiceGridCard({
           <Text style={styles.priceText} numberOfLines={1}>
             {priceText}
           </Text>
-          <View style={styles.bookBtn}>
-            <Text style={styles.bookBtnText}>{t('bookNow')}</Text>
-          </View>
+          <Pressable
+            style={[styles.cartChip, inCart && styles.cartChipActive]}
+            onPress={(e) => {
+              e.stopPropagation();
+              onToggleCart(service);
+            }}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={inCart ? t('inCart') : t('addToCart')}
+          >
+            <Ionicons
+              name={inCart ? 'checkmark' : 'add'}
+              size={14}
+              color={inCart ? '#15803D' : PRIMARY_BLUE}
+            />
+            <Text style={[styles.cartChipText, inCart && styles.cartChipTextActive]}>
+              {inCart ? t('inCart') : 'Cart'}
+            </Text>
+          </Pressable>
         </View>
       </View>
     </Pressable>
@@ -140,6 +161,15 @@ export function ExploreServicesGrid({
 }: ExploreServicesGridProps) {
   const { width: screenWidth } = useWindowDimensions();
   const { t } = useLanguage();
+  const { addServiceToCart, removeServiceFromCart, isServiceSelected } = useCart();
+
+  const handleToggleCart = (service: BookableService) => {
+    if (isServiceSelected(service.serviceId)) {
+      removeServiceFromCart(service.serviceId);
+    } else {
+      addServiceToCart(service);
+    }
+  };
 
   const GAP = 12;
   const HORIZONTAL_PAD = 16;
@@ -208,7 +238,9 @@ export function ExploreServicesGrid({
                 key={`featured-${svc.serviceId}`}
                 service={svc}
                 cardWidth={Math.min(200, Math.round(screenWidth * 0.48))}
+                inCart={isServiceSelected(svc.serviceId)}
                 onPress={handlePress}
+                onToggleCart={handleToggleCart}
               />
             ))}
           </ScrollView>
@@ -266,7 +298,9 @@ export function ExploreServicesGrid({
                   key={svc.serviceId}
                   service={svc}
                   cardWidth={cardWidth}
+                  inCart={isServiceSelected(svc.serviceId)}
                   onPress={handlePress}
+                  onToggleCart={handleToggleCart}
                 />
               ))}
               {row.length < 2 ? <View style={{ width: cardWidth }} /> : null}
@@ -440,6 +474,30 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  cartChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderWidth: 1.2,
+    borderColor: PRIMARY_BLUE,
+    backgroundColor: '#EFF4FF',
+    borderRadius: 10,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    minHeight: 32,
+  },
+  cartChipActive: {
+    borderColor: '#16A34A',
+    backgroundColor: '#DCFCE7',
+  },
+  cartChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: PRIMARY_BLUE,
+  },
+  cartChipTextActive: {
+    color: '#15803D',
   },
   stateBox: {
     marginHorizontal: 16,

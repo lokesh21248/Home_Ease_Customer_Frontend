@@ -61,4 +61,30 @@ test('Bilingual EN and Telugu translations cover Services-Only flow', () => {
   assert.equal(i18n.includes("allServices: 'All Services'"), true);
   assert.equal(i18n.includes("allServices: 'అన్ని సేవలు'"), true);
   assert.equal(i18n.includes("proceedToDateTime:"), true);
+  assert.equal(i18n.includes("addToCart:"), true);
+});
+
+test('Customer supports direct Add-to-Cart without fake images, fake reviews, or Hitech City coordinate fallbacks', () => {
+  const cartCtx = readRel('src/context/CartContext.tsx');
+  assert.equal(cartCtx.includes('addServiceToCart'), true);
+  assert.equal(cartCtx.includes('removeServiceFromCart'), true);
+
+  const detail = readRel('app/service/[id].tsx');
+  assert.equal(detail.includes('handleToggleAddToCart'), true);
+  assert.equal(detail.includes('addServiceToCart'), true);
+
+  const summary = readRel('app/booking/summary.tsx');
+  assert.equal(summary.includes('cartApi.checkout'), true);
+  assert.equal(summary.includes('removeServiceFromCart'), true);
+
+  const bookings = readRel('app/(tabs)/bookings.tsx');
+  assert.equal(bookings.includes('unsplash.com'), false);
+
+  const wishlist = readRel('app/(tabs)/wishlist.tsx');
+  assert.equal(wishlist.includes('4.8 (120+ reviews)'), false);
+  assert.equal(wishlist.includes('servicesApi.getServices()'), true);
+
+  const track = readRel('app/booking/track/[id].tsx');
+  assert.equal(track.includes('17.4485'), false);
+  assert.equal(track.includes('78.3748'), false);
 });

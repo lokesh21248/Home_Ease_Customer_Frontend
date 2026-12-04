@@ -99,6 +99,11 @@ type CartAction =
       payload: { service: BookableService | DynamicServiceDetail; options?: SelectServiceOptions };
     }
   | { type: 'ADD_SUB_SERVICE'; payload: SubService }
+  | {
+      type: 'ADD_SERVICE_TO_CART';
+      payload: { service: BookableService | DynamicServiceDetail; options?: SelectServiceOptions };
+    }
+  | { type: 'REMOVE_SERVICE_FROM_CART'; payload: string }
   | { type: 'REMOVE_SUB_SERVICE'; payload: string }
   | { type: 'UPDATE_QUANTITY'; payload: { id: string; quantity: number } }
   | { type: 'TOGGLE_ADDON'; payload: { id: string; addon: Addon } }
@@ -255,6 +260,74 @@ function cartReducer(state: CartState, action: CartAction): CartState {
       };
     }
 
+    case 'ADD_SERVICE_TO_CART': {
+      const normalized = normalizeBookableService(action.payload.service);
+      const nextItem = buildCartItem(normalized, action.payload.options);
+      const existingIdx = state.items.findIndex(
+        (i) =>
+          i.serviceId === nextItem.serviceId &&
+          (i.durationId || '') === (nextItem.durationId || '') &&
+          (i.packageId || '') === (nextItem.packageId || '') &&
+          (i.legacySubServiceId || '') === (nextItem.legacySubServiceId || '')
+      );
+
+      let newItems: CartServiceItem[];
+      if (existingIdx >= 0) {
+        newItems = state.items.map((item, idx) =>
+          idx === existingIdx
+            ? {
+                ...item,
+                quantity: Math.max(1, item.quantity + nextItem.quantity),
+                selectedAddons:
+                  nextItem.selectedAddons.length > 0 ? nextItem.selectedAddons : item.selectedAddons,
+              }
+            : item
+        );
+      } else {
+        newItems = [...state.items, nextItem];
+      }
+
+      const primaryService = state.selectedService ?? normalized;
+      return {
+        ...state,
+        selectedService: primaryService,
+        category: primaryService,
+        items: newItems,
+        bookingType: action.payload.options?.bookingType ?? state.bookingType,
+        ...computeTotals(newItems, state.coupon),
+      };
+    }
+
+    case 'REMOVE_SERVICE_FROM_CART': {
+      const newItems = state.items.filter(
+        (i) => i.serviceId !== action.payload && i.subService.subServiceId !== action.payload
+      );
+      const firstRemaining = newItems[0];
+      const nextPrimary: BookableService | null = firstRemaining
+        ? state.selectedService?.serviceId === firstRemaining.serviceId
+          ? state.selectedService
+          : {
+              serviceId: firstRemaining.serviceId,
+              name: firstRemaining.serviceName,
+              description: '',
+              imageUrl: firstRemaining.imageUrl || '',
+              basePrice: firstRemaining.unitPrice,
+              startingPrice: firstRemaining.unitPrice,
+              estimatedMinutes: firstRemaining.estimatedMinutes,
+              pricingType: firstRemaining.pricingType || 'FIXED',
+              defaultSubServiceId: firstRemaining.defaultSubServiceId,
+              isActive: true,
+            }
+        : null;
+      return {
+        ...state,
+        selectedService: nextPrimary,
+        category: nextPrimary,
+        items: newItems,
+        ...computeTotals(newItems, state.coupon),
+      };
+    }
+
     case 'ADD_SUB_SERVICE': {
       const sub = action.payload;
       const serviceMeta =
@@ -365,6 +438,11 @@ interface CartContextValue {
     service: BookableService | DynamicServiceDetail,
     options?: SelectServiceOptions
   ) => void;
+  addServiceToCart: (
+    service: BookableService | DynamicServiceDetail,
+    options?: SelectServiceOptions
+  ) => void;
+  removeServiceFromCart: (serviceId: string) => void;
   setCategory: (c: BookableService) => void;
   addSubService: (s: SubService) => void;
   removeSubService: (id: string) => void;
@@ -391,6 +469,15 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const selectServiceForBooking = useCallback(
     (service: BookableService | DynamicServiceDetail, options?: SelectServiceOptions) =>
       dispatch({ type: 'SELECT_SERVICE_FOR_BOOKING', payload: { service, options } }),
+    []
+  );
+  const addServiceToCart = useCallback(
+    (service: BookableService | DynamicServiceDetail, options?: SelectServiceOptions) =>
+      dispatch({ type: 'ADD_SERVICE_TO_CART', payload: { service, options } }),
+    []
+  );
+  const removeServiceFromCart = useCallback(
+    (serviceId: string) => dispatch({ type: 'REMOVE_SERVICE_FROM_CART', payload: serviceId }),
     []
   );
   const setCategory = useCallback(
@@ -467,6 +554,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     () => ({
       cart,
       selectServiceForBooking,
+      addServiceToCart,
+      removeServiceFromCart,
       setCategory,
       addSubService,
       removeSubService,
@@ -487,6 +576,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     [
       cart,
       selectServiceForBooking,
+      addServiceToCart,
+      removeServiceFromCart,
       setCategory,
       addSubService,
       removeSubService,
