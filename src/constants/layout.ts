@@ -26,7 +26,7 @@ export const LayoutConstants = {
   TAB_BAR_BASE_HEIGHT: 58,
   TAB_BAR_TOP_PADDING: 10,
   HEADER_BORDER_RADIUS: 28,
-  BRAND_BLUE: '#0052FF',
+  BRAND_BLUE: '#155EEF',
 } as const;
 
 /**

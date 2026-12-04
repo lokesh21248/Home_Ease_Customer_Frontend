@@ -44,15 +44,18 @@ import {
 import { useUserLocation } from '../../src/hooks/useUserLocation';
 import {
   searchLocations,
+  resolveLocationCoordinates,
   UserLocationData,
   PRESET_LOCALITIES,
   getCentroidForPincode,
   isLocationServicesEnabled,
+  checkLocationPermission,
   getCurrentLocation,
   reverseGeocodeLocation,
 } from '../../src/services/locationService';
 import { userApi, bookingApi, Address } from '../../src/api/client';
 import { Colors, Typography } from '../../src/constants/theme';
+import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
 import { useCart } from '../../src/context/CartContext';
 import { getHeaderTopPadding } from '../../src/constants/layout';
 
@@ -275,7 +278,7 @@ export default function LocationSelectScreen() {
             Alert.alert(
               'Location Not Serviceable',
               serviceMsg ||
-                `We do not currently operate in ${rev.area || rev.city || 'your area'} (PIN: ${rev.pincode || 'unknown'}). Bookings outside supported areas are not permitted.`,
+              `We do not currently operate in ${rev.area || rev.city || 'your area'} (PIN: ${rev.pincode || 'unknown'}). Bookings outside supported areas are not permitted.`,
               [
                 {
                   text: 'Enter PIN Code',
@@ -303,10 +306,19 @@ export default function LocationSelectScreen() {
           router.back();
         }
       } else {
-        Alert.alert(
-          'Location Permission',
-          'Please allow location access in your device settings to detect your current location.'
-        );
+        // No fix does not mean no permission: tell the customer which one it is.
+        const permission = await checkLocationPermission().catch(() => null);
+        if (permission?.granted) {
+          Alert.alert(
+            "Couldn't get your location",
+            'No GPS position was available just now. Move to an open area, or search for your address instead.'
+          );
+        } else {
+          Alert.alert(
+            'Location Permission',
+            'Please allow location access in your device settings to detect your current location.'
+          );
+        }
       }
     } catch (error: any) {
       Alert.alert('Location Error', error?.message || 'Unable to detect GPS position.');
@@ -317,7 +329,19 @@ export default function LocationSelectScreen() {
   };
 
   // Option 2: Select a search result
-  const handleSelectLocation = async (item: UserLocationData) => {
+  const handleSelectLocation = async (searchItem: UserLocationData) => {
+    // Backend autocomplete results carry no map position: resolve the real one first. Never guess it.
+    setVerifyingServiceability(true);
+    const item = await resolveLocationCoordinates(searchItem);
+    setVerifyingServiceability(false);
+    if (!item) {
+      Alert.alert(
+        'Address not found on the map',
+        "We couldn't find a map position for this address. Pick another result or use your current location.",
+      );
+      return;
+    }
+
     // If pincode is missing, try reverse geocoding to obtain pincode
     let pincode = item.address.pincode;
     if (!pincode || !/^\d{6}$/.test(pincode)) {
@@ -407,7 +431,7 @@ export default function LocationSelectScreen() {
 
     let targetLat = addr.lat;
     let targetLng = addr.lng;
-    if (!targetLat || !targetLng || (cleanPin === '500010' && Math.abs(targetLat - 17.4947) < 0.005)) {
+    if (!targetLat || !targetLng) {
       const centroid = getCentroidForPincode(cleanPin);
       targetLat = centroid.latitude;
       targetLng = centroid.longitude;
@@ -640,8 +664,8 @@ export default function LocationSelectScreen() {
                   {detectingGps
                     ? 'Detecting current doorstep...'
                     : verifyingServiceability
-                    ? 'Checking serviceability...'
-                    : 'Use my current location'}
+                      ? 'Checking serviceability...'
+                      : 'Use my current location'}
                 </Text>
                 <Text style={styles.currentLocationSub}>
                   {detectingGps
@@ -666,8 +690,8 @@ export default function LocationSelectScreen() {
               </View>
             )}
 
-            {/* OPTION 3: Saved Addresses */}
-            {!query && (
+            {/* OPTION 3: Saved Addresses (account feature) */}
+            {!query && CUSTOMER_AUTH_ENABLED && (
               <View style={styles.sectionWrap}>
                 <View style={styles.sectionHeaderRow}>
                   <Text style={styles.sectionTitle}>Saved Addresses</Text>

@@ -44,6 +44,12 @@ import {
   toGoogleMapCoordinates,
   LatLngCoordinate,
 } from '../../services/coordinates';
+import { anyOutsideRegion } from '../../services/routeGeometry';
+import {
+  customerGpsAccuracyRadius,
+  shouldFollowWorker,
+  shouldShowCustomerGpsDot,
+} from '../../services/mapMarkers';
 import { liveLabel } from '../../services/workerMarkerStyle';
 import { MINIMAL_LIGHT_MAP_STYLE } from '../../constants/mapStyle';
 import { CustomerHomeMarker } from './CustomerHomeMarker';
@@ -84,9 +90,19 @@ export interface GoogleMapViewProps {
   customerTitle?: string;
   customerAddress?: string;
 
-  /** Customer real-time live device GPS coordinates (blue pulsing dot) */
+  /**
+   * Customer real-time device GPS. Drawn as a distinct, labelled "You" dot, and while tracking only when the customer
+   * is genuinely away from the service address (otherwise it sits on top of the house marker and confuses).
+   */
   customerGpsLat?: number;
   customerGpsLng?: number;
+  /** Accuracy of the customer fix in metres. The accuracy circle is drawn outside tracking and only when small. */
+  customerGpsAccuracyMeters?: number | null;
+
+  /** True = the camera follows the worker (tracking mode). The overview framing is paused while following. */
+  followWorker?: boolean;
+  /** Called when the customer moves or zooms the map by hand, so the parent can drop follow mode. */
+  onUserMapGesture?: () => void;
 
   /** Service professional / Partner live location */
   partnerLat?: number;
@@ -163,6 +179,9 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       customerAddress,
       customerGpsLat,
       customerGpsLng,
+      customerGpsAccuracyMeters,
+      followWorker = false,
+      onUserMapGesture,
       partnerLat,
       partnerLng,
       partnerBearing = 0,
@@ -213,8 +232,10 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       if (userInteractionTimerRef.current) clearTimeout(userInteractionTimerRef.current);
       userInteractionTimerRef.current = setTimeout(() => {
         isUserInteractingRef.current = false;
-      }, 12000); // 12-second pause after manual panning before automatic follow resumes
-    }, []);
+      }, 12000); // 12-second pause after manual panning before automatic framing resumes
+      // The customer took the map into their own hands: follow mode must not fight them.
+      onUserMapGesture?.();
+    }, [onUserMapGesture]);
 
     const handleRetryMap = useCallback(() => {
       setIsMapReady(false);
@@ -289,6 +310,9 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       return toGoogleMapCoordinates(routeCoordinates as [number, number][], coordinateFormat);
     }, [routeCoordinates, coordinateFormat]);
 
+    // (The old directional chevron markers along the line were removed: the blue road line plus the worker marker's
+    // own heading pointer are the navigation cue. Extra round arrows on the line read as unexplained map pins.)
+
     // Handle pin animations when user drags map
     const handleRegionChange = useCallback(() => {
       if (!isMoving && (mode === 'picker' || showCenterPin)) {
@@ -318,6 +342,8 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           userInteractionTimerRef.current = setTimeout(() => {
             isUserInteractingRef.current = false;
           }, 12000);
+          // Pinch-zoom and fling gestures end here, not in onPanDrag.
+          onUserMapGesture?.();
         }
         if (mode === 'picker' || showCenterPin) {
           setIsMoving(false);
@@ -353,7 +379,7 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           });
         }
       },
-      [mode, showCenterPin, pinLiftAnim, shadowScaleAnim, onCoordinatesChange, onMapMoved]
+      [mode, showCenterPin, pinLiftAnim, shadowScaleAnim, onCoordinatesChange, onMapMoved, onUserMapGesture]
     );
 
     // Imperative ref methods
@@ -507,7 +533,7 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
     //   2. ONCE when the route first arrives, so worker, destination AND the whole road are inside the
     //      viewport with the configured padding.
     useEffect(() => {
-      if (!isMapReady || mode !== 'tracking') return;
+      if (!isMapReady || mode !== 'tracking' || followWorker) return;
 
       const markers: LatLngCoordinate[] = [];
       if (isValidCoordinate(effCustomerLat ?? NaN, effCustomerLng ?? NaN)) {
@@ -547,12 +573,43 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       effPartnerLat,
       effPartnerLng,
       fitPadding,
+      followWorker,
     ]);
 
-    // Follow behaviour: smooth camera centering when worker moves toward viewport edge.
-    // Respects manual user interaction: paused for 12 s when user manually pans/gestures.
+    // FOLLOW WORKER (explicit, opt-in): centre on the worker's real GPS position, but only after real movement and at
+    // most every couple of seconds - never an animation per GPS tick. A manual pan/zoom switches follow off (the parent
+    // is told through onUserMapGesture), so it cannot fight the customer. The position is the actual GPS fix, never
+    // snapped to the road.
+    const lastFollowRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
     useEffect(() => {
-      if (!isMapReady || mode !== 'tracking') return;
+      if (!isMapReady || mode !== 'tracking' || !followWorker) {
+        lastFollowRef.current = null;
+        return;
+      }
+      if (isUserInteractingRef.current) return;
+      if (!effHasPartnerLocation || !isValidCoordinate(effPartnerLat ?? NaN, effPartnerLng ?? NaN)) return;
+
+      const now = Date.now();
+      const first = lastFollowRef.current === null;
+      if (!shouldFollowWorker({ last: lastFollowRef.current, worker: { latitude: effPartnerLat!, longitude: effPartnerLng! }, now })) {
+        return;
+      }
+      lastFollowRef.current = { lat: effPartnerLat!, lng: effPartnerLng!, at: now };
+      mapRef.current?.animateCamera(
+        // Street-level zoom when follow starts; afterwards the customer's own zoom is kept.
+        first
+          ? { center: { latitude: effPartnerLat!, longitude: effPartnerLng! }, zoom: 16 }
+          : { center: { latitude: effPartnerLat!, longitude: effPartnerLng! } },
+        { duration: 700 },
+      );
+    }, [followWorker, isMapReady, mode, effHasPartnerLocation, effPartnerLat, effPartnerLng]);
+
+    // Overview behaviour, respecting manual interaction (paused for 12 s after the user pans/gestures):
+    //   - with a road route, the worker, destination and whole remaining road stay in view: the camera is
+    //     re-framed only when one of them has left it (e.g. after a reroute);
+    //   - without a route, it centres on the worker as they approach the viewport edge.
+    useEffect(() => {
+      if (!isMapReady || mode !== 'tracking' || followWorker) return;
       if (isUserInteractingRef.current) return;
 
       const pLat = effPartnerLat;
@@ -560,6 +617,20 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       if (!isValidCoordinate(pLat ?? NaN, pLng ?? NaN)) return;
 
       const region = currentRegionRef.current;
+      if (polylineCoords.length >= 2 && isValidCoordinate(effCustomerLat ?? NaN, effCustomerLng ?? NaN)) {
+        const frame: LatLngCoordinate[] = [
+          { latitude: pLat!, longitude: pLng! },
+          { latitude: effCustomerLat!, longitude: effCustomerLng! },
+          ...polylineCoords,
+        ];
+        if (!region || !anyOutsideRegion(frame, region)) return;
+        const at = Date.now();
+        if (at - lastCameraFollowTimeRef.current < 4500) return;
+        lastCameraFollowTimeRef.current = at;
+        mapRef.current?.fitToCoordinates(frame, { edgePadding: fitPadding, animated: true });
+        return;
+      }
+
       if (
         region &&
         Math.abs(pLat! - region.latitude) < region.latitudeDelta * 0.28 &&
@@ -579,7 +650,7 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
         },
         { duration: 750 }
       );
-    }, [effPartnerLat, effPartnerLng, isMapReady, mode]);
+    }, [effPartnerLat, effPartnerLng, effCustomerLat, effCustomerLng, polylineCoords, fitPadding, isMapReady, mode, followWorker]);
 
     const handleMapReady = useCallback(() => {
       setIsMapReady(true);
@@ -642,26 +713,39 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
             />
           )}
 
-          {/* 2. Customer Real-time Device GPS Pulsing Dot */}
-          {isValidCoordinate(customerGpsLat ?? NaN, customerGpsLng ?? NaN) && (
+          {/* 2. Customer's own phone location: a distinct, labelled "You" dot, shown only when it is useful (while
+              tracking: only when the customer is away from the service address). The accuracy circle is drawn only
+              outside tracking and only for a small, known accuracy - never the old fixed 24 m halo. */}
+          {shouldShowCustomerGpsDot(
+            mode,
+            { latitude: customerGpsLat, longitude: customerGpsLng },
+            { latitude: effCustomerLat, longitude: effCustomerLng },
+          ) && (
             <>
-              <Circle
-                center={{ latitude: customerGpsLat!, longitude: customerGpsLng! }}
-                radius={24}
-                fillColor="rgba(37, 99, 235, 0.15)"
-                strokeColor="rgba(37, 99, 235, 0.35)"
-                strokeWidth={1}
-                zIndex={15}
-              />
+              {customerGpsAccuracyRadius(mode, customerGpsAccuracyMeters) !== null && (
+                <Circle
+                  center={{ latitude: customerGpsLat!, longitude: customerGpsLng! }}
+                  radius={customerGpsAccuracyRadius(mode, customerGpsAccuracyMeters)!}
+                  fillColor="rgba(124, 58, 237, 0.10)"
+                  strokeColor="rgba(124, 58, 237, 0.30)"
+                  strokeWidth={1}
+                  zIndex={15}
+                />
+              )}
               <Marker
                 coordinate={{ latitude: customerGpsLat!, longitude: customerGpsLng! }}
-                anchor={{ x: 0.5, y: 0.5 }}
+                anchor={{ x: 0.5, y: 0.25 }}
                 flat={true}
                 zIndex={31}
                 tracksViewChanges={false}
               >
-                <View style={styles.customerGpsDotOuter}>
-                  <View style={styles.customerGpsDotInner} />
+                <View style={styles.customerGpsWrap}>
+                  <View style={styles.customerGpsDotOuter}>
+                    <View style={styles.customerGpsDotInner} />
+                  </View>
+                  <View style={styles.customerGpsLabel}>
+                    <Text style={styles.customerGpsLabelText}>You</Text>
+                  </View>
                 </View>
               </Marker>
             </>
@@ -694,7 +778,7 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
               {/* Outer route casing / shadow for road contrast */}
               <Polyline
                 coordinates={polylineCoords}
-                strokeColor="rgba(30, 64, 175, 0.35)"
+                strokeColor="rgba(30, 64, 175, 0.25)"
                 strokeWidth={9}
                 lineCap="round"
                 lineJoin="round"
@@ -781,7 +865,7 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           <View style={styles.staleGpsBanner}>
             <Ionicons name="warning" size={14} color="#D97706" />
             <Text style={styles.staleGpsText}>
-              Awaiting latest partner GPS ping...
+              Location updates paused.
             </Text>
           </View>
         )}
@@ -872,7 +956,10 @@ const styles = StyleSheet.create({
     marginTop: -1,
   },
 
-  /* Customer GPS Pulsing Dot */
+  /* Customer's own location: violet (never the route's blue) with a "You" label */
+  customerGpsWrap: {
+    alignItems: 'center',
+  },
   customerGpsDotOuter: {
     width: 20,
     height: 20,
@@ -886,7 +973,19 @@ const styles = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: '#2563EB',
+    backgroundColor: '#7C3AED',
+  },
+  customerGpsLabel: {
+    marginTop: 2,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 8,
+    backgroundColor: '#7C3AED',
+  },
+  customerGpsLabelText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
   },
 
   /* Partner Professional Live Directional Marker */
@@ -936,7 +1035,6 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
     zIndex: 2,
   },
-
   /* Fixed Center Pin for Address Picker */
   centerPinContainer: {
     ...StyleSheet.absoluteFill,

@@ -8,8 +8,8 @@ console.warn = (...args: any[]) => {
   originalWarn(...args);
 };
 
-import { LogBox } from 'react-native';
 import './src/polyfills/expoGlobal';
+import { LogBox } from 'react-native';
 
 // Suppress known third-party library deprecation notices that do not affect runtime
 LogBox.ignoreLogs([

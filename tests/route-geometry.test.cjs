@@ -17,7 +17,7 @@ require.extensions['.ts'] = (module, filename) => {
 };
 
 const { decodePolyline, decodePolylineStrict, toGeoJsonCoordinates } = require('../src/services/coordinates.ts');
-const { projectOntoRoute, computeRemaining, collectBoundsPoints, remainingRoadPolyline } = require('../src/services/routeGeometry.ts');
+const { projectOntoRoute, computeRemaining, collectBoundsPoints, sliceRemainingRoute, remainingRoadPolyline } = require('../src/services/routeGeometry.ts');
 const {
   ROUTE_POLICY,
   decideRouteFetch,
@@ -174,6 +174,71 @@ test('remaining road disappears only when the worker reaches the end of the rout
   assert.deepEqual(remainingRoadPolyline(ROAD, ROAD[2]), []);
 });
 
+// ───────────────────────── route shortening (EatClub style) ─────────────────────────
+
+test('sliceRemainingRoute removes travelled segment and starts from projected worker point', () => {
+  // Road has 3 vertices: 0m, 1000m, 2000m. Worker is at 1500m (halfway between 1000m and 2000m)
+  const workerPos = { latitude: LAT, longitude: 78.5 + 1.5 * dLng };
+  const sliced = sliceRemainingRoute(ROAD, workerPos, 1);
+  assert.ok(sliced.progress);
+  assert.equal(sliced.progress.segmentIndex, 1);
+  assert.ok(sliced.remainingPolyline.length >= 2);
+  // First point of remaining polyline is near worker's projection (1500m)
+  approx(sliced.remainingPolyline[0].latitude, LAT, 1e-4);
+  approx(sliced.remainingPolyline[0].longitude, 78.5 + 1.5 * dLng, 1e-4);
+  // Last point is the destination (2000m)
+  approx(sliced.remainingPolyline[sliced.remainingPolyline.length - 1].longitude, ROAD[2].longitude, 1e-9);
+});
+
+test('sliceRemainingRoute keeps fixed destination at the end', () => {
+  const workerPos = { latitude: LAT, longitude: 78.5 + 0.2 * dLng };
+  const sliced = sliceRemainingRoute(ROAD, workerPos, 0);
+  assert.equal(
+    sliced.remainingPolyline[sliced.remainingPolyline.length - 1].longitude,
+    ROAD[ROAD.length - 1].longitude,
+  );
+});
+
+test('sliceRemainingRoute avoids premature segment jumps on looped or self-crossing routes', () => {
+  // A figure-8 or looped road where vertex 0 and vertex 4 are close in space
+  const LOOP_ROAD = [
+    { latitude: 17.500, longitude: 78.500 }, // seg 0
+    { latitude: 17.505, longitude: 78.500 }, // seg 1
+    { latitude: 17.505, longitude: 78.505 }, // seg 2
+    { latitude: 17.500, longitude: 78.505 }, // seg 3
+    { latitude: 17.500, longitude: 78.501 }, // seg 4 (crosses near seg 0)
+    { latitude: 17.495, longitude: 78.501 }, // seg 5 (destination)
+  ];
+  // Worker is on segment 0
+  const workerAtStart = { latitude: 17.501, longitude: 78.500 };
+  const sliced = sliceRemainingRoute(LOOP_ROAD, workerAtStart, 0);
+  // Must choose segment 0, NOT segment 4
+  assert.equal(sliced.progress.segmentIndex, 0);
+});
+
+test('blue Google route shortens while preserving the real remaining road vertices', () => {
+  const worker = { latitude: LAT, longitude: 78.5 + 0.5 * dLng };
+  const route = remainingRoadPolyline(ROAD, worker);
+  assert.equal(route.length, 3);
+  approx(route[0].longitude, worker.longitude, 1e-9);
+  assert.deepEqual(route.slice(1), ROAD.slice(1));
+  assert.deepEqual(route.at(-1), ROAD.at(-1));
+});
+
+test('route progress at a known vertex removes travelled segments', () => {
+  assert.deepEqual(remainingRoadPolyline(ROAD, ROAD[1]), ROAD.slice(1));
+});
+
+test('off-route GPS cannot invent a shortcut to the saved home destination', () => {
+  const off = { latitude: LAT + 100 / M_PER_DEG_LAT, longitude: ROAD[1].longitude };
+  assert.deepEqual(remainingRoadPolyline(ROAD, off), ROAD);
+  assert.deepEqual(remainingRoadPolyline(ROAD, null), ROAD);
+});
+
+test('displayed road is empty at actual route end', () => {
+  assert.deepEqual(remainingRoadPolyline(ROAD, ROAD[2]), []);
+});
+
 // ───────────────────────── route refresh policy (cost control) ─────────────────────────
 
 const T0 = 1_000_000;
@@ -265,4 +330,63 @@ test('failures without a server code are still classified and always carry a use
     assert.ok(f.message.length > 10);
     assert.equal(f.retryable, true);
   }
+});
+
+test('camera re-frames only when the worker, destination or road leaves the visible map', () => {
+  const { anyOutsideRegion } = require('../src/services/routeGeometry.ts');
+  const region = { latitude: 10, longitude: 20, latitudeDelta: 0.02, longitudeDelta: 0.02 };
+  // Near the edges, as right after fitting the route: still inside, so no camera movement.
+  assert.equal(anyOutsideRegion([{ latitude: 10.009, longitude: 20 }, { latitude: 9.991, longitude: 20.009 }], region), false);
+  assert.equal(anyOutsideRegion([{ latitude: 10, longitude: 20 }, { latitude: 10.011, longitude: 20 }], region), true);
+  assert.equal(anyOutsideRegion([{ latitude: 10, longitude: 19.985 }], region), true);
+});
+
+test('a missing or paused partner GPS always explains why there is no live road line', () => {
+  const { gpsRouteNotice, classifyRouteFailure } = require('../src/services/routePolicy.ts');
+  assert.equal(gpsRouteNotice({ status: 'ON_THE_WAY', hasPartnerLocation: true, isGpsStale: false }), null);
+  assert.match(gpsRouteNotice({ status: 'ON_THE_WAY', hasPartnerLocation: false, isGpsStale: false }), /Waiting for your partner/);
+  assert.match(gpsRouteNotice({ status: 'ACCEPTED', hasPartnerLocation: false, isGpsStale: false }), /hasn't started the trip/);
+  assert.match(gpsRouteNotice({ status: 'ON_THE_WAY', hasPartnerLocation: true, isGpsStale: true }), /paused/);
+  assert.match(
+    gpsRouteNotice({ status: 'ON_THE_WAY', hasPartnerLocation: false, isGpsStale: false, phase: 'GPS_PERMISSION_DENIED' }),
+    /sharing is turned off/,
+  );
+  assert.match(
+    gpsRouteNotice({ status: 'ON_THE_WAY', hasPartnerLocation: false, isGpsStale: false, phase: 'LOCATION_UNAVAILABLE', deviceGpsState: 'GPS_DISABLED' }),
+    /GPS is switched off/,
+  );
+  assert.equal(classifyRouteFailure({ code: 'WORKER_LOCATION_STALE', status: 409 }).status, 409);
+});
+
+test('a booking never accepts a built-in area point as the service doorstep', () => {
+  const Module = require('node:module');
+  const load = Module._load;
+  const stubs = {
+    'react-native': { Platform: { OS: 'android' }, Linking: {}, Alert: {} },
+    'expo-location': {},
+    '@react-native-async-storage/async-storage': {},
+    '../api/client': {},
+  };
+  Module._load = function (request, ...rest) {
+    return request in stubs ? stubs[request] : load.call(this, request, ...rest);
+  };
+  let service;
+  try {
+    service = require('../src/services/locationService.ts');
+  } finally {
+    Module._load = load;
+  }
+  const { isPlaceholderCoordinate, getCentroidForPincode, PRESET_LOCALITIES } = service;
+  // The PIN-code path: any unlisted PIN used to put the destination on this default point.
+  const unlisted = getCentroidForPincode('500099');
+  assert.equal(isPlaceholderCoordinate(unlisted.latitude, unlisted.longitude), true);
+  for (const preset of PRESET_LOCALITIES) assert.equal(isPlaceholderCoordinate(preset.latitude, preset.longitude), true);
+  for (const pin of ['500010', '500072', '500104']) {
+    const c = getCentroidForPincode(pin);
+    assert.equal(isPlaceholderCoordinate(c.latitude, c.longitude), true);
+  }
+  // A real device or search fix a few metres away is accepted.
+  assert.equal(isPlaceholderCoordinate(unlisted.latitude + 0.00004, unlisted.longitude), false);
+  const summary = fs.readFileSync(require.resolve('../app/booking/summary.tsx'), 'utf8');
+  assert.match(summary, /!isValidCoordinate\(address\.lat, address\.lng\) \|\| isPlaceholderCoordinate\(address\.lat, address\.lng\)/);
 });

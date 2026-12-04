@@ -65,7 +65,7 @@ export default function WishlistScreen() {
 
   const handleItemPress = (item: ServiceCategory) => {
     router.push({
-      pathname: '/category/[id]',
+      pathname: '/service/[id]',
       params: { id: item.serviceId, name: item.name },
     });
   };
@@ -86,7 +86,7 @@ export default function WishlistScreen() {
       {/* Blue Header Section */}
       <View style={[styles.headerContainer, { paddingTop: headerTopPadding }]}>
         <Text style={styles.headerTitle}>My Wishlist</Text>
-        <Text style={styles.headerSubtitle}>Saved services and favorite categories</Text>
+        <Text style={styles.headerSubtitle}>Saved services ready for quick booking</Text>
       </View>
 
       {loading ? (
@@ -160,7 +160,7 @@ export default function WishlistScreen() {
               </View>
               <Text style={styles.emptyTitle}>Your wishlist is empty</Text>
               <Text style={styles.emptySub}>
-                Explore categories and tap the heart icon to save services for quick booking anytime.
+                Explore services and tap the heart icon to save favorites for quick booking anytime.
               </Text>
               <Pressable
                 style={styles.browseBtn}

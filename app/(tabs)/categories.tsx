@@ -1,234 +1,295 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Pressable,
+  ActivityIndicator,
   FlatList,
+  Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   TextInput,
   View,
-  ActivityIndicator,
-  RefreshControl,
   useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Typography, Shadows } from '../../src/constants/theme';
-import { LayoutConstants, getScrollBottomPadding, getHeaderTopPadding } from '../../src/constants/layout';
-import { useCategories, getCategoryFallbackImage } from '../../src/hooks/useCategories';
+import { BookableService } from '../../src/api/client';
+import { getHeaderTopPadding, getScrollBottomPadding } from '../../src/constants/layout';
+import { useServices } from '../../src/hooks/useServices';
+import { useLanguage } from '../../src/i18n';
 
-// ─── Types ───────────────────────────────────────────────────────────────────
-type CategoryItem = {
-  key?: string;
-  id: string;
-  name: string;
-  image?: string;
-  description?: string;
-};
-
-// ─── Layout constants ─────────────────────────────────────────────────────────
 const HORIZONTAL_PADDING = 16;
 const GRID_GAP = 12;
-const NUM_COLUMNS = 3;
-const PRIMARY_BLUE = LayoutConstants.BRAND_BLUE;
+const NUM_COLUMNS = 2;
+const PRIMARY_BLUE = '#155EEF';
 
-// ─── Category Grid Card (Prompt 1) ───────────────────────────────────────────
-function CategoryGridCard({
-  item,
-  cardWidth,
-  onPress,
-}: {
-  item: CategoryItem;
-  cardWidth: number;
-  onPress: (item: CategoryItem) => void;
-}) {
-  const [imageError, setImageError] = useState(false);
-  const fallbackUri = getCategoryFallbackImage(item.name);
-  const imageUri = !imageError && item.image ? item.image : fallbackUri;
+type FilterMode = 'ALL' | 'INSTANT' | 'SCHEDULED' | 'FEATURED';
 
-  return (
-    <Pressable
-      style={({ pressed }) => [
-        styles.cardContainer,
-        { width: cardWidth },
-        pressed && styles.cardPressed,
-      ]}
-      onPress={() => onPress(item)}
-      accessibilityRole="button"
-      accessibilityLabel={`${item.name} category`}
-    >
-      {/* 1. Rounded Image Thumbnail with Aspect Ratio 1:1 */}
-      <View style={[styles.thumbnailWrap, { width: cardWidth, height: cardWidth }]}>
-        {imageUri ? (
-          <Image
-            source={{ uri: imageUri }}
-            style={styles.thumbnailImage}
-            contentFit="cover"
-            transition={150}
-            onError={() => setImageError(true)}
-          />
-        ) : (
-          <View style={styles.placeholderWrap}>
-            <Ionicons name="apps-outline" size={28} color="#94A3B8" />
-          </View>
-        )}
-      </View>
-
-      {/* 2. Category Title Below Image */}
-      <Text style={styles.categoryTitle} numberOfLines={2} ellipsizeMode="tail">
-        {item.name}
-      </Text>
-    </Pressable>
-  );
+function formatServicePrice(
+  service: BookableService,
+  t: (key: string) => string
+): string {
+  const value = Number(service.basePrice ?? service.startingPrice ?? 0);
+  if (!Number.isFinite(value) || value <= 0) return t('bookNow');
+  const priceText = `₹${Math.round(value)}`;
+  if (service.pricingType === 'HOURLY') return `${priceText} ${t('perHour')}`;
+  if (service.pricingType === 'STARTING_FROM') return `${t('startingFrom')} ${priceText}`;
+  return priceText;
 }
 
-// ─── Screen ───────────────────────────────────────────────────────────────────
-export default function CategoriesScreen() {
+export default function AllServicesScreen() {
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
-  const [search, setSearch] = useState('');
+  const { bookingType: initialBookingType } = useLocalSearchParams<{ bookingType?: string }>();
+  const { language, toggleLanguage, t } = useLanguage();
 
-  // Explicit 3-column calculation
+  const [search, setSearch] = useState('');
+  const [filterMode, setFilterMode] = useState<FilterMode>(() => {
+    const normalized = String(initialBookingType || '').toUpperCase();
+    if (normalized === 'INSTANT' || normalized === 'SCHEDULED') return normalized;
+    return 'ALL';
+  });
+
+  useEffect(() => {
+    const normalized = String(initialBookingType || '').toUpperCase();
+    if (normalized === 'INSTANT' || normalized === 'SCHEDULED') {
+      setFilterMode(normalized);
+    }
+  }, [initialBookingType]);
+
   const cardWidth = Math.floor(
     (screenWidth - HORIZONTAL_PADDING * 2 - GRID_GAP * (NUM_COLUMNS - 1)) / NUM_COLUMNS
   );
 
   const {
-    data: rawCategories = [],
+    data: services = [],
     isLoading,
     isError,
-    error,
-    refetch,
     isRefetching,
-  } = useCategories();
+    refetch,
+  } = useServices();
 
-  const categoryList: CategoryItem[] = useMemo(() => {
-    return rawCategories.map((d, index) => ({
-      key: `cat-live-${d.serviceId}-${index}`,
-      id: d.serviceId,
-      name: d.name,
-      image: d.imageUrl || '',
-      description: d.description || '',
-    }));
-  }, [rawCategories]);
+  const filteredServices = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return services.filter((svc) => {
+      if (filterMode === 'FEATURED' && !svc.isFeatured) return false;
+      if (filterMode === 'INSTANT' || filterMode === 'SCHEDULED') {
+        const types = Array.isArray(svc.bookingTypes)
+          ? svc.bookingTypes.map((bt) => String(bt).toUpperCase())
+          : ['INSTANT', 'SCHEDULED'];
+        if (!types.includes(filterMode)) return false;
+      }
+      if (!q) return true;
+      const haystack = `${svc.name} ${svc.shortDescription || ''} ${svc.description || ''} ${svc.slug || ''}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [services, search, filterMode]);
 
-  const filteredCategories = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return categoryList;
-    return categoryList.filter(
-      (c) =>
-        c.name.toLowerCase().includes(query) ||
-        (c.description && c.description.toLowerCase().includes(query)),
-    );
-  }, [search, categoryList]);
-
-  const handleCategoryPress = (item: CategoryItem) => {
+  const handleOpenService = (item: BookableService) => {
     router.push({
-      pathname: '/category/[id]',
-      params: { id: item.id, name: item.name, image: item.image },
+      pathname: '/service/[id]',
+      params: {
+        id: item.serviceId,
+        name: item.name,
+        image: item.imageUrl || undefined,
+      },
     });
   };
 
-  const headerTopPadding = getHeaderTopPadding(insets.top, 8);
-  const bottomScrollPadding = getScrollBottomPadding(insets.bottom, 24);
+  const headerTopPadding = getHeaderTopPadding(insets.top, 10);
+  const bottomScrollPadding = getScrollBottomPadding(insets.bottom);
+
+  const filters: { key: FilterMode; label: string }[] = [
+    { key: 'ALL', label: t('filterAll') },
+    { key: 'INSTANT', label: t('filterInstant') },
+    { key: 'SCHEDULED', label: t('filterScheduled') },
+    { key: 'FEATURED', label: t('filterFeatured') },
+  ];
 
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
-
-      {/* Blue Top StatusBar filler for bounce/stretch */}
       <View style={[styles.topBarFill, { height: insets.top, backgroundColor: PRIMARY_BLUE }]} />
 
-      {/* Blue Header with Search Bar */}
-      <View style={[styles.header, { paddingTop: headerTopPadding }]}>
-        <Text style={styles.headerTitle}>Categories</Text>
-        <Text style={styles.headerSubtitle}>Choose a service category</Text>
+      <View style={[styles.headerContainer, { paddingTop: headerTopPadding }]}>
+        <View style={styles.headerTopRow}>
+          <View style={styles.headerTitleCol}>
+            <Text style={styles.headerTitle}>{t('allServices')}</Text>
+            <Text style={styles.headerSubtitle}>{t('servicesSubtitle')}</Text>
+          </View>
+          <Pressable
+            style={styles.langPill}
+            onPress={() => void toggleLanguage()}
+            accessibilityRole="button"
+            accessibilityLabel="Switch language between English and Telugu"
+          >
+            <Text style={[styles.langText, language === 'en' && styles.langActive]}>EN</Text>
+            <Text style={styles.langSep}>|</Text>
+            <Text style={[styles.langText, language === 'te' && styles.langActive]}>తె</Text>
+          </Pressable>
+        </View>
 
-        {/* Search bar (height: 48, borderRadius: 24, paddingHorizontal: 16) */}
-        <View style={styles.searchWrap}>
-          <Ionicons name="search" size={20} color="#64748B" style={styles.searchIcon} />
+        <View style={styles.searchBox}>
+          <Ionicons name="search" size={18} color={PRIMARY_BLUE} />
           <TextInput
-            id="categories-search-input"
             style={styles.searchInput}
+            placeholder={t('searchPlaceholder')}
+            placeholderTextColor="#64748B"
             value={search}
             onChangeText={setSearch}
-            placeholder="Search for services, e.g. Cleaning..."
-            placeholderTextColor="#94A3B8"
+            returnKeyType="search"
             autoCapitalize="none"
             autoCorrect={false}
-            returnKeyType="search"
           />
-          {search.length > 0 && (
-            <Pressable onPress={() => setSearch('')} hitSlop={8} accessibilityLabel="Clear search">
-              <Ionicons name="close-circle" size={18} color="#64748B" />
+          {search.length > 0 ? (
+            <Pressable onPress={() => setSearch('')} hitSlop={8}>
+              <Ionicons name="close-circle" size={18} color="#94A3B8" />
             </Pressable>
-          )}
+          ) : null}
+        </View>
+
+        <View style={styles.filterRow}>
+          {filters.map((chip) => {
+            const active = filterMode === chip.key;
+            return (
+              <Pressable
+                key={chip.key}
+                style={[styles.filterChip, active && styles.filterChipActive]}
+                onPress={() => setFilterMode(chip.key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+              >
+                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                  {chip.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
 
-      {/* Content */}
-      {isLoading ? (
-        <View style={styles.loadingWrap}>
+      {isLoading && services.length === 0 ? (
+        <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color={PRIMARY_BLUE} />
-          <Text style={styles.loadingText}>Loading categories…</Text>
+          <Text style={styles.centerText}>{t('loadingServices')}</Text>
         </View>
-      ) : isError && categoryList.length === 0 ? (
-        <View style={styles.errorWrap}>
-          <Ionicons name="cloud-offline-outline" size={56} color="#94A3B8" />
-          <Text style={styles.errorTitle}>Unable to load categories</Text>
-          <Text style={styles.errorSubtext}>
-            {(error as any)?.message || 'Please check your internet connection and try again.'}
-          </Text>
-          <Pressable style={styles.retryBtn} onPress={() => refetch()}>
-            <Ionicons name="reload" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-            <Text style={styles.retryBtnText}>Retry</Text>
+      ) : isError && services.length === 0 ? (
+        <View style={styles.centerContainer}>
+          <Ionicons name="cloud-offline-outline" size={44} color="#94A3B8" />
+          <Text style={styles.centerText}>{t('noServicesFound')}</Text>
+          <Pressable style={styles.retryButton} onPress={() => refetch()}>
+            <Text style={styles.retryButtonText}>{t('retry')}</Text>
           </Pressable>
         </View>
       ) : (
         <FlatList
-          data={filteredCategories}
-          keyExtractor={(item, index) => item.key || `${item.id}-${index}`}
+          data={filteredServices}
+          keyExtractor={(item) => item.serviceId}
           numColumns={NUM_COLUMNS}
           columnWrapperStyle={styles.columnWrapper}
-          contentContainerStyle={[styles.listContent, { paddingBottom: bottomScrollPadding }]}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: bottomScrollPadding },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={isRefetching}
-              onRefresh={async () => {
-                await refetch();
+              onRefresh={() => {
+                void refetch();
               }}
-              tintColor={PRIMARY_BLUE}
               colors={[PRIMARY_BLUE]}
+              tintColor={PRIMARY_BLUE}
             />
           }
+          renderItem={({ item }) => {
+            const priceLabel = formatServicePrice(item, t);
+            const mins = Number(item.estimatedMinutes ?? 60);
+            const supportsInstant =
+              !item.bookingTypes ||
+              item.bookingTypes.map((bt) => String(bt).toUpperCase()).includes('INSTANT');
+
+            return (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.card,
+                  { width: cardWidth },
+                  pressed && styles.cardPressed,
+                ]}
+                onPress={() => handleOpenService(item)}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.name}, ${priceLabel}`}
+              >
+                <View style={styles.imageWrap}>
+                  {item.imageUrl ? (
+                    <Image
+                      source={{ uri: item.imageUrl }}
+                      style={styles.cardImage}
+                      contentFit="cover"
+                      transition={150}
+                    />
+                  ) : (
+                    <View style={styles.placeholderImage}>
+                      <Ionicons name="construct-outline" size={30} color={PRIMARY_BLUE} />
+                    </View>
+                  )}
+                  {supportsInstant ? (
+                    <View style={styles.instantBadge}>
+                      <Ionicons name="flash" size={11} color="#FFFFFF" />
+                      <Text style={styles.instantBadgeText}>{t('filterInstant')}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <View style={styles.cardContent}>
+                  <Text style={styles.serviceTitle} numberOfLines={2}>
+                    {item.name}
+                  </Text>
+                  {item.shortDescription ? (
+                    <Text style={styles.serviceShort} numberOfLines={1}>
+                      {item.shortDescription}
+                    </Text>
+                  ) : null}
+
+                  <View style={styles.metaRow}>
+                    <Ionicons name="time-outline" size={13} color="#64748B" />
+                    <Text style={styles.durationText}>
+                      {mins} {t('mins')}
+                    </Text>
+                  </View>
+
+                  <View style={styles.footerRow}>
+                    <Text style={styles.priceText} numberOfLines={1}>
+                      {priceLabel}
+                    </Text>
+                    <View style={styles.bookBtn}>
+                      <Text style={styles.bookBtnText}>{t('bookNow')}</Text>
+                    </View>
+                  </View>
+                </View>
+              </Pressable>
+            );
+          }}
           ListEmptyComponent={
-            <View style={styles.emptyWrap}>
-              <Ionicons name="search-outline" size={52} color="#C7D2E0" />
-              <Text style={styles.emptyText}>
-                {search.trim().length > 0 ? 'No services found' : 'No categories available'}
-              </Text>
-              <Text style={styles.emptySubtext}>
-                {search.trim().length > 0
-                  ? `No results matching "${search}"`
-                  : 'Check back soon for available service categories.'}
-              </Text>
-              {search.trim().length > 0 && (
-                <Pressable style={styles.clearSearchBtn} onPress={() => setSearch('')}>
-                  <Text style={styles.clearSearchText}>Clear search</Text>
+            <View style={styles.emptyState}>
+              <Ionicons name="search-outline" size={40} color="#94A3B8" />
+              <Text style={styles.emptyTitle}>{t('noServicesFound')}</Text>
+              <Text style={styles.emptySub}>{t('emptySearchSub')}</Text>
+              {(search.trim().length > 0 || filterMode !== 'ALL') && (
+                <Pressable
+                  style={styles.retryButton}
+                  onPress={() => {
+                    setSearch('');
+                    setFilterMode('ALL');
+                  }}
+                >
+                  <Text style={styles.retryButtonText}>{t('clearSearch')}</Text>
                 </Pressable>
               )}
             </View>
           }
-          renderItem={({ item }) => (
-            <CategoryGridCard
-              item={item}
-              cardWidth={cardWidth}
-              onPress={handleCategoryPress}
-            />
-          )}
         />
       )}
     </View>
@@ -238,7 +299,7 @@ export default function CategoriesScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FC',
+    backgroundColor: '#F8FAFC',
   },
   topBarFill: {
     position: 'absolute',
@@ -247,171 +308,244 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 99,
   },
-  header: {
+  headerContainer: {
     backgroundColor: PRIMARY_BLUE,
     paddingHorizontal: HORIZONTAL_PADDING,
-    paddingBottom: 20,
+    paddingBottom: 16,
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 12,
+  },
+  headerTitleCol: {
+    flex: 1,
+  },
   headerTitle: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 26,
+    fontSize: 22,
+    fontWeight: '800',
     color: '#FFFFFF',
-    letterSpacing: -0.5,
-    marginBottom: 2,
   },
   headerSubtitle: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.85)',
-    marginBottom: 14,
+    fontSize: 12.5,
+    color: 'rgba(255, 255, 255, 0.88)',
+    marginTop: 2,
   },
-  searchWrap: {
+  langPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+    gap: 4,
+  },
+  langText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.72)',
+  },
+  langActive: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  langSep: {
+    fontSize: 11,
+    color: 'rgba(255, 255, 255, 0.5)',
+  },
+  searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    height: 48,
-    paddingHorizontal: 16,
-    ...Shadows.sm,
-  },
-  searchIcon: {
-    marginRight: 10,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 46,
+    gap: 10,
+    marginBottom: 12,
   },
   searchInput: {
     flex: 1,
-    fontFamily: Typography.fontFamily.regular,
     fontSize: 14,
-    color: '#1E293B',
-    paddingVertical: 0,
-  },
-
-  // 3-Column Grid
-  listContent: {
-    paddingHorizontal: HORIZONTAL_PADDING,
-    paddingTop: 18,
-    paddingBottom: 24,
-  },
-  columnWrapper: {
-    justifyContent: 'flex-start',
-    gap: GRID_GAP,
-    marginBottom: 14,
-  },
-  cardContainer: {
-    alignItems: 'center',
-  },
-  cardPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.96 }],
-  },
-  thumbnailWrap: {
-    aspectRatio: 1,
-    borderRadius: 16,
-    backgroundColor: '#F3F4F6',
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...Shadows.sm,
-  },
-  thumbnailImage: {
-    width: '100%',
+    color: '#0F172A',
     height: '100%',
   },
-  placeholderWrap: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#EEF2FA',
-  },
-  categoryTitle: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#1E293B',
-    textAlign: 'center',
-    marginTop: 8,
-    lineHeight: 17,
-  },
-
-  // Loading / Empty
-  loadingWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-  },
-  loadingText: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: 14,
-    color: '#6B7280',
-  },
-  emptyWrap: {
-    alignItems: 'center',
-    paddingTop: 60,
+  filterRow: {
+    flexDirection: 'row',
     gap: 8,
   },
-  emptyText: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: 17,
-    color: '#374151',
-    marginTop: 4,
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
   },
-  emptySubtext: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 13,
-    color: '#9CA3AF',
+  filterChipActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
   },
-  clearSearchBtn: {
-    marginTop: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    backgroundColor: '#E2E8F0',
+  filterChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
-  clearSearchText: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: 13,
-    color: '#334155',
+  filterChipTextActive: {
+    color: PRIMARY_BLUE,
   },
-
-  // Error state
-  errorWrap: {
+  listContent: {
+    paddingHorizontal: HORIZONTAL_PADDING,
+    paddingTop: 16,
+  },
+  columnWrapper: {
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    overflow: 'hidden',
+  },
+  cardPressed: {
+    opacity: 0.92,
+    transform: [{ scale: 0.985 }],
+  },
+  imageWrap: {
+    width: '100%',
+    height: 118,
+    backgroundColor: '#EEF4FF',
+    position: 'relative',
+  },
+  cardImage: {
+    width: '100%',
+    height: '100%',
+  },
+  placeholderImage: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 32,
+    backgroundColor: '#EEF4FF',
+  },
+  instantBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: PRIMARY_BLUE,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  instantBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  cardContent: {
+    padding: 12,
+    gap: 6,
+  },
+  serviceTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F172A',
+    lineHeight: 20,
+    minHeight: 40,
+  },
+  serviceShort: {
+    fontSize: 12,
+    color: '#64748B',
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  durationText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 6,
+  },
+  priceText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#0F172A',
+    flexShrink: 1,
+  },
+  bookBtn: {
+    backgroundColor: PRIMARY_BLUE,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    minHeight: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  bookBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  centerContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
     gap: 10,
   },
-  errorTitle: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 18,
-    color: '#1E293B',
-    marginTop: 6,
+  centerText: {
+    fontSize: 14,
+    color: '#64748B',
+    textAlign: 'center',
   },
-  errorSubtext: {
-    fontFamily: Typography.fontFamily.regular,
+  retryButton: {
+    marginTop: 6,
+    backgroundColor: PRIMARY_BLUE,
+    borderRadius: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  retryButtonText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 56,
+    paddingHorizontal: 20,
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  emptySub: {
     fontSize: 13,
     color: '#64748B',
     textAlign: 'center',
-    lineHeight: 18,
-  },
-  retryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: PRIMARY_BLUE,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 22,
-    marginTop: 8,
-    ...Shadows.sm,
-  },
-  retryBtnText: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: 14,
-    color: '#FFFFFF',
+    lineHeight: 19,
   },
 });

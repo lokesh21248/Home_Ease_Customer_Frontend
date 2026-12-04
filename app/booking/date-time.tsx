@@ -17,7 +17,7 @@ import {
   ActivityIndicator,
   Animated,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -30,6 +30,7 @@ import {
 } from '../../src/api/client';
 import { useCart } from '../../src/context/CartContext';
 import { useUserLocation } from '../../src/hooks/useUserLocation';
+import { BookingProgressBar } from '../../src/components/common/BookingProgressBar';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
 import { Zap, Calendar, MapPin, Clock, Star, Users, CheckCircle, AlertCircle } from 'lucide-react-native';
 
@@ -70,11 +71,19 @@ export const isSlotValidForDate = (slotTime: string, dateStr: string, minNoticeM
 
 export default function DateTimeScreen() {
   const insets = useSafeAreaInsets();
+  const routeParams = useLocalSearchParams<{ serviceId?: string; bookingType?: string }>();
   const { cart, setSlot, setBookingType, setActiveHold } = useCart();
   const userLoc = useUserLocation();
 
+  const initialMode =
+    String(routeParams.bookingType || '').toUpperCase() === 'SCHEDULED'
+      ? 'SCHEDULED'
+      : String(routeParams.bookingType || '').toUpperCase() === 'INSTANT'
+      ? 'INSTANT'
+      : cart.bookingType || 'INSTANT';
+
   // Mode state: 'INSTANT' or 'SCHEDULED'
-  const [mode, setMode] = useState<'INSTANT' | 'SCHEDULED'>(cart.bookingType || 'INSTANT');
+  const [mode, setMode] = useState<'INSTANT' | 'SCHEDULED'>(initialMode);
 
   // --- Instant Booking State ---
   const [nearbyWorkers, setNearbyWorkers] = useState<NearbyWorker[]>([]);
@@ -94,20 +103,34 @@ export default function DateTimeScreen() {
   const [isHoldingSlot, setIsHoldingSlot] = useState<boolean>(false);
 
   const firstItem = cart.items[0];
-  const serviceId = cart.category?.serviceId;
-  const subServiceId = firstItem?.subService.subServiceId;
-  const selectedItemName = firstItem?.subService.name || cart.category?.name || 'Selected Service';
-  const selectedItemPrice = cart.total > 0 ? cart.total : firstItem?.subService.basePrice || 0;
-  const durationText = firstItem?.subService.estimatedMins
-    ? `${firstItem.subService.estimatedMins} Mins`
-    : 'Standard';
-  const imageUrl = firstItem?.subService.imageUrl || cart.category?.imageUrl;
+  const serviceId =
+    routeParams.serviceId || cart.selectedService?.serviceId || cart.category?.serviceId;
+  const subServiceId = firstItem?.legacySubServiceId;
+  const selectedItemName =
+    firstItem?.serviceName ||
+    cart.selectedService?.name ||
+    cart.category?.name ||
+    'Selected Service';
+  const selectedItemPrice =
+    cart.total > 0
+      ? cart.total
+      : firstItem?.unitPrice ?? cart.selectedService?.basePrice ?? 0;
+  const estMins =
+    firstItem?.estimatedMinutes || cart.selectedService?.estimatedMinutes || 60;
+  const durationText = `${estMins} Mins`;
+  const imageUrl =
+    firstItem?.imageUrl || cart.selectedService?.imageUrl || cart.category?.imageUrl;
 
-  const userLat = userLoc.location?.latitude || 17.4485;
-  const userLng = userLoc.location?.longitude || 78.3748;
+  const userLat = cart.selectedAddress?.lat ?? userLoc.location?.latitude;
+  const userLng = cart.selectedAddress?.lng ?? userLoc.location?.longitude;
 
-  // 1. Fetch Nearby Workers for Instant Booking
+  // 1. Fetch Nearby Workers for Instant Booking (only when real coordinates are available)
   useEffect(() => {
+    if (typeof userLat !== 'number' || typeof userLng !== 'number' || !Number.isFinite(userLat) || !Number.isFinite(userLng)) {
+      setNearbyWorkers([]);
+      setNearbyLoading(false);
+      return;
+    }
     let mounted = true;
     const fetchNearby = async () => {
       setNearbyLoading(true);
@@ -123,7 +146,7 @@ export default function DateTimeScreen() {
             setInstantEtaMinutes(25);
           }
         }
-      } catch (err: any) {
+      } catch {
         if (mounted) {
           setNearbyError('Live partner check unavailable. Standard dispatch will be applied.');
           setInstantEtaMinutes(20);
@@ -269,7 +292,9 @@ export default function DateTimeScreen() {
           }
         }
 
-        const slots = await bookingApi.getAvailableSlots(selectedDateStr, serviceId, subServiceId);
+        const customerPincode =
+          (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '') || undefined;
+        const slots = await bookingApi.getAvailableSlots(selectedDateStr, serviceId, subServiceId, customerPincode);
         if (mounted) {
           const mapped: AvailableSlot[] = slots.map((s) => ({
             ...s,
@@ -298,7 +323,7 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [selectedDateStr, serviceId, subServiceId]);
+  }, [selectedDateStr, serviceId, subServiceId, cart.selectedAddress?.pincode, userLoc.address?.pincode]);
 
   const handleContinue = () => {
     if (mode === 'INSTANT') {
@@ -338,9 +363,10 @@ export default function DateTimeScreen() {
           <Pressable style={styles.backBtn} onPress={() => router.back()}>
             <Text style={styles.backArrow}>‹</Text>
           </Pressable>
-          <Text style={styles.headerTitle}>Select Booking Type</Text>
+          <Text style={styles.headerTitle}>Select Date & Time</Text>
           <View style={styles.headerRightPlaceholder} />
         </View>
+        <BookingProgressBar currentStep={2} />
       </View>
 
       <ScrollView
@@ -431,7 +457,7 @@ export default function DateTimeScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.locationLabel}>SERVICE LOCATION</Text>
                 <Text style={styles.locationAddress} numberOfLines={1}>
-                  {userLoc.address?.addressLine || 'Hitech City, Hyderabad'}
+                  {cart.selectedAddress?.addressLine || userLoc.address?.addressLine || 'Select service location at checkout'}
                 </Text>
               </View>
               <View style={styles.livePulseBadge}>
@@ -484,7 +510,7 @@ export default function DateTimeScreen() {
                         <Text style={styles.workerName}>{w.fullName}</Text>
                         <View style={styles.workerMetaRow}>
                           <Star size={12} color="#F59E0B" fill="#F59E0B" />
-                          <Text style={styles.workerRating}>{w.rating || '4.9'}</Text>
+                          <Text style={styles.workerRating}>{w.rating ? String(w.rating) : 'Verified'}</Text>
                           <Text style={styles.workerDot}>•</Text>
                           <Text style={styles.workerDistance}>
                             {w.distanceMeters ? `${(w.distanceMeters / 1000).toFixed(1)} km away` : 'Nearby'}

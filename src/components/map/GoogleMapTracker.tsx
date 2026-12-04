@@ -36,6 +36,11 @@ export interface GoogleMapTrackerProps {
   fitPadding?: { top: number; right: number; bottom: number; left: number };
   customerGpsLat?: number;
   customerGpsLng?: number;
+  customerGpsAccuracyMeters?: number | null;
+  /** True = the camera follows the worker; false = overview of worker, destination and the whole route. */
+  followWorker?: boolean;
+  /** The customer moved/zoomed the map by hand (so the parent can switch follow mode off). */
+  onUserMapGesture?: () => void;
   routeCoordinates?: [number, number][] | LatLngCoordinate[];
   lastUpdateTimestamp?: number | null;
   status?: string;
@@ -65,6 +70,9 @@ export const GoogleMapTracker = forwardRef<GoogleMapHandle, GoogleMapTrackerProp
       fitPadding,
       customerGpsLat,
       customerGpsLng,
+      customerGpsAccuracyMeters,
+      followWorker = false,
+      onUserMapGesture,
       routeCoordinates = [],
       lastUpdateTimestamp,
       status = 'ACCEPTED',
@@ -89,6 +97,9 @@ export const GoogleMapTracker = forwardRef<GoogleMapHandle, GoogleMapTrackerProp
         fitPadding={fitPadding}
         customerGpsLat={customerGpsLat}
         customerGpsLng={customerGpsLng}
+        customerGpsAccuracyMeters={customerGpsAccuracyMeters}
+        followWorker={followWorker}
+        onUserMapGesture={onUserMapGesture}
         customerTitle="Service Destination"
         customerAddress={destAddress}
         partnerLat={partnerLat}

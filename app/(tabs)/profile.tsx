@@ -18,11 +18,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
+import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
 import { useWallet } from '../../src/hooks/useWallet';
 import { Typography, Shadows } from '../../src/constants/theme';
 import { LayoutConstants, getScrollBottomPadding, getHeaderTopPadding } from '../../src/constants/layout';
 import { useMyBookings } from '../../src/hooks/useMyBookings';
 import { useAddresses } from '../../src/hooks/useAddresses';
+import { useLanguage } from '../../src/i18n';
 
 const PRIMARY_BLUE = LayoutConstants.BRAND_BLUE;
 
@@ -75,6 +77,7 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
   const { balance } = useWallet();
+  const { language, toggleLanguage, t } = useLanguage();
 
   const { data: bookings = [] } = useMyBookings();
   const { data: addresses = [] } = useAddresses();
@@ -274,6 +277,14 @@ export default function ProfileScreen() {
             />
             <MenuItem
               IconComponent={Ionicons}
+              iconName="language-outline"
+              label={t('languageLabel')}
+              desc={language === 'te' ? 'తెలుగు (English కి మార్చడానికి నొక్కండి)' : 'English (Tap to switch to తెలుగు)'}
+              onPress={() => void toggleLanguage()}
+              hideChevron
+            />
+            <MenuItem
+              IconComponent={Ionicons}
               iconName="help-circle-outline"
               label="Help & Support"
               desc="FAQs, chat and contact support"
@@ -318,6 +329,7 @@ export default function ProfileScreen() {
           </View>
 
           {/* ─── Logout Button ─── */}
+          {CUSTOMER_AUTH_ENABLED && (
           <Pressable
             onPress={handleLogout}
             accessibilityRole="button"
@@ -328,6 +340,7 @@ export default function ProfileScreen() {
               <Text style={styles.logoutButtonText}>Log Out</Text>
             </View>
           </Pressable>
+          )}
         </View>
       </ScrollView>
     </View>

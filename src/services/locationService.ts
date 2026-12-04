@@ -45,6 +45,11 @@ export interface UserLocationData {
   address: FormattedAddress;
   timestamp?: number;
   isCustomSelected?: boolean;
+  /**
+   * Set on backend autocomplete results. The backend returns those without a map position
+   * (coordinates are NaN until resolved), so resolveLocationCoordinates() must run on selection.
+   */
+  placeId?: string;
 }
 
 export interface PermissionStatusResult {
@@ -438,6 +443,18 @@ export function getCentroidForPincode(pincode: string): { latitude: number; long
 }
 
 /**
+ * True when the point is one of the app's built-in area points (preset localities and PIN-code centroids,
+ * including the default). Those only help browsing: they are never a customer's doorstep, so a booking must
+ * not use them as its service address.
+ */
+export function isPlaceholderCoordinate(latitude: number, longitude: number): boolean {
+  const builtIn = [...PRESET_LOCALITIES, ...['500010', '500072', '500104'].map(getCentroidForPincode)];
+  return builtIn.some(
+    (point) => Math.abs(point.latitude - latitude) < 1e-6 && Math.abs(point.longitude - longitude) < 1e-6,
+  );
+}
+
+/**
  * Reverse geocodes coordinates using Google Maps Geocoding API (with 5s timeout).
  */
 async function googleReverseGeocode(lat: number, lng: number): Promise<FormattedAddress | null> {
@@ -824,11 +841,16 @@ export async function searchLocations(query: string): Promise<UserLocationData[]
 
       if (!seenNames.has(item.displayName.toLowerCase())) {
         seenNames.add(item.displayName.toLowerCase());
+        // Autocomplete results have no map position. Never substitute one: NaN marks "not resolved yet"
+        // and resolveLocationCoordinates() fetches the real position when the user selects the result.
+        const itemLat = Number(item.lat);
+        const itemLon = Number(item.lon);
         results.push({
           coordinates: {
-            latitude: item.lat,
-            longitude: item.lon,
+            latitude: Number.isFinite(itemLat) ? itemLat : NaN,
+            longitude: Number.isFinite(itemLon) ? itemLon : NaN,
           },
+          placeId: item.placeId || undefined,
           address: {
             formattedAddress,
             shortAddress: title || area,
@@ -880,6 +902,20 @@ export async function searchLocations(query: string): Promise<UserLocationData[]
   }
 
   return results;
+}
+
+/**
+ * Returns the search result with a real map position, or null when none can be found.
+ * Results that already carry valid coordinates are returned unchanged. Backend autocomplete results
+ * are resolved once through /geo/place-detail. A position is never guessed or defaulted: callers must
+ * tell the customer to pick another result or use their current location when this returns null.
+ */
+export async function resolveLocationCoordinates(item: UserLocationData): Promise<UserLocationData | null> {
+  if (isValidCoordinate(item.coordinates?.latitude, item.coordinates?.longitude)) return item;
+  if (!item.placeId) return null;
+  const detail = await geoApi.placeDetail(item.placeId);
+  if (!detail || !isValidCoordinate(detail.lat, detail.lon)) return null;
+  return { ...item, coordinates: { latitude: detail.lat, longitude: detail.lon } };
 }
 
 /**

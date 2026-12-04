@@ -14,6 +14,7 @@ import { useQuery } from '@tanstack/react-query';
 import { bookingApi, Booking } from '../api/client';
 import { queryKeys } from '../query/queryKeys';
 import { useAuth } from '../context/AuthContext';
+import { CUSTOMER_AUTH_ENABLED } from '../config/features';
 
 export function useMyBookings() {
   const { userId, isAuthenticated } = useAuth();
@@ -21,7 +22,8 @@ export function useMyBookings() {
   return useQuery<Booking[]>({
     queryKey: queryKeys.myBookings(userId ?? ''),
     queryFn: () => bookingApi.getMyBookings(),
-    enabled: isAuthenticated && !!userId,
+    // Without customer sign-in the list is the bookings made on this phone.
+    enabled: !CUSTOMER_AUTH_ENABLED || (isAuthenticated && !!userId),
     staleTime: 60 * 1000,        // 1 minute — bookings are time-sensitive
     gcTime: 5 * 60 * 1000,       // 5 minutes
     retry: 1,

@@ -142,6 +142,11 @@ export const useCustomerStore = create<CustomerStoreState>((set) => ({
         cartItems: [
           ...state.cartItems,
           {
+            serviceId: subService.serviceId,
+            serviceName: subService.name,
+            imageUrl: subService.imageUrl,
+            unitPrice: subService.basePrice,
+            estimatedMinutes: subService.estimatedMins || 60,
             subService,
             quantity: 1,
             selectedAddons: addons.map((a) => ({ addon: a, quantity: 1 })),

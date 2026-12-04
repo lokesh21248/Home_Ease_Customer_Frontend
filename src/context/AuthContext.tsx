@@ -5,6 +5,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CUSTOMER_AUTH_ENABLED } from '../config/features';
 import { authApi, userApi, AuthResponse, UserProfile, STORAGE_KEYS, isJwtTokenExpired } from '../api/client';
 import { queryClient } from '../query/queryClient';
 
@@ -47,6 +48,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     (async () => {
+      if (!CUSTOMER_AUTH_ENABLED) {
+        // No customer session while sign-in is switched off. Anything stored earlier is left untouched.
+        setState({ isLoading: false, isAuthenticated: false, token: null, userId: null, user: null });
+        return;
+      }
       try {
         const [token, userId, userDataRaw] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEYS.TOKEN),

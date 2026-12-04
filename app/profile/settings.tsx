@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
 import { StatusBar } from 'expo-status-bar';
 import { useAuth } from '../../src/context/AuthContext';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
@@ -127,6 +128,7 @@ export default function SettingsScreen() {
         </View>
 
         {/* Logout */}
+        {CUSTOMER_AUTH_ENABLED && (
         <Pressable
           style={({ pressed }) => [styles.logoutCard, pressed && styles.cardPressed]}
           onPress={handleLogout}
@@ -136,6 +138,7 @@ export default function SettingsScreen() {
           </View>
           <Text style={styles.logoutText}>Logout</Text>
         </Pressable>
+        )}
       </ScrollView>
     </View>
   );

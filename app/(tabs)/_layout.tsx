@@ -19,7 +19,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="categories"
         options={{
-          title: 'Categories',
+          title: 'Services',
         }}
       />
       <Tabs.Screen

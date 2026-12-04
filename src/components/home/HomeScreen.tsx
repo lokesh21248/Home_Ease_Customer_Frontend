@@ -9,59 +9,61 @@ import { StatusBar } from 'expo-status-bar';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HomeHeroSection } from './HomeHeroSection';
-import { HomeEasePassBanner } from './HomeEasePassBanner';
 import { ExploreServicesGrid } from './ExploreServicesGrid';
-import { PromoBanner } from './PromoBanner';
-import { HomeOffersSection } from './HomeOffersSection';
 import { HomeRecentBookings } from './HomeRecentBookings';
-import { useExploreServices } from '../../hooks/useExploreServices';
-import { useBanners } from '../../hooks/useBanners';
+import { useServices, useFeaturedServices } from '../../hooks/useServices';
 import { useMyBookings } from '../../hooks/useMyBookings';
+import { useCart } from '../../context/CartContext';
 import { queryClient } from '../../query/queryClient';
 import { queryKeys } from '../../query/queryKeys';
 import { getScrollBottomPadding } from '../../constants/layout';
-import { ExploreServiceItem } from '../../api/client';
+import { BookableService } from '../../api/client';
+
+const PRIMARY_BLUE = '#155EEF';
 
 export function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const { cart } = useCart();
   const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // ── Queries & Caching ──────────────────────────────────────────────────
   const {
-    data: exploreServices = [],
-    isLoading: isExploreLoading,
-    isError: isExploreError,
-    refetch: refetchExplore,
-  } = useExploreServices();
+    data: services = [],
+    isLoading: isServicesLoading,
+    isError: isServicesError,
+    refetch: refetchServices,
+  } = useServices();
 
-  const { data: banners = [] } = useBanners();
+  const { data: featuredServices = [] } = useFeaturedServices();
   const { data: bookings = [] } = useMyBookings();
 
-  // Calculate active/ongoing bookings for the notification bell badge
+  const effectiveFeatured = useMemo(() => {
+    if (featuredServices.length > 0) return featuredServices;
+    return services.filter((s) => s.isFeatured);
+  }, [featuredServices, services]);
+
   const ongoingBookingsCount = useMemo(() => {
     return bookings.filter(
       (b) =>
         b.status === 'SEARCHING' ||
         b.status === 'ACCEPTED' ||
         b.status === 'ON_THE_WAY' ||
+        b.status === 'ARRIVED' ||
         b.status === 'IN_PROGRESS'
     ).length;
   }, [bookings]);
 
-  // ── Pull-to-refresh ────────────────────────────────────────────────────
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.services() }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.featuredServices() }),
       queryClient.invalidateQueries({ queryKey: queryKeys.categories() }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.banners() }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.exploreServices() }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.coupons() }),
       queryClient.invalidateQueries({ queryKey: ['myBookings'] }),
     ]);
     setRefreshing(false);
   }, []);
 
-  // ── Navigation Handlers ───────────────────────────────────────────────
   const handleLocationPress = () => {
     router.push('/location/select');
   };
@@ -71,45 +73,48 @@ export function HomeScreen() {
   };
 
   const handleInstantBookPress = () => {
-    router.push({
-      pathname: '/booking/date-time',
-      params: { bookingType: 'INSTANT' },
-    });
+    if (cart.selectedService?.serviceId) {
+      router.push({
+        pathname: '/booking/date-time',
+        params: {
+          bookingType: 'INSTANT',
+          serviceId: cart.selectedService.serviceId,
+        },
+      });
+    } else {
+      router.push({
+        pathname: '/(tabs)/categories',
+        params: { bookingType: 'INSTANT' },
+      });
+    }
   };
 
   const handleSchedulePress = () => {
-    router.push({
-      pathname: '/booking/date-time',
-      params: { bookingType: 'SCHEDULED' },
-    });
+    if (cart.selectedService?.serviceId) {
+      router.push({
+        pathname: '/booking/date-time',
+        params: {
+          bookingType: 'SCHEDULED',
+          serviceId: cart.selectedService.serviceId,
+        },
+      });
+    } else {
+      router.push({
+        pathname: '/(tabs)/categories',
+        params: { bookingType: 'SCHEDULED' },
+      });
+    }
   };
 
-  const handlePassPress = () => {
-    router.push('/(tabs)/categories');
-  };
-
-  const handleSelectService = (item: ExploreServiceItem) => {
-    const targetId = item.categoryId || item.id;
+  const handleSelectService = (service: BookableService) => {
     router.push({
       pathname: '/service/[id]',
       params: {
-        id: targetId,
-        name: item.name,
-        image: item.imageUrl,
-        price: item.price ? String(item.price) : undefined,
+        id: service.serviceId,
+        name: service.name,
+        image: service.imageUrl || undefined,
       },
     });
-  };
-
-  const handleBannerPress = (targetId?: string, title?: string) => {
-    if (targetId) {
-      router.push({
-        pathname: '/service/[id]',
-        params: { id: targetId, name: title },
-      });
-    } else {
-      router.push('/(tabs)/categories');
-    }
   };
 
   const handleViewAllPress = () => {
@@ -120,14 +125,11 @@ export function HomeScreen() {
 
   return (
     <View style={styles.container}>
-      {/* 1. Light Status Bar on royal blue top bar */}
       <StatusBar style="light" />
-
-      {/* Persistent Status Bar Shield: Keeps device status indicators protected from scrolling content */}
       <View
         style={[
           styles.statusBarShield,
-          { height: insets.top, backgroundColor: '#0052FF' },
+          { height: insets.top, backgroundColor: PRIMARY_BLUE },
         ]}
       />
 
@@ -135,46 +137,38 @@ export function HomeScreen() {
         style={styles.scroll}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomScrollPadding }]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor="#0052FF"
-            colors={['#0052FF']}
+            tintColor={PRIMARY_BLUE}
+            colors={[PRIMARY_BLUE]}
           />
         }
       >
-        {/* 1. Top Bar & Hero Section (Location, Earn ₹200, Bell with active badge, Hero Title & Quick Action Cards) */}
         <HomeHeroSection
           onLocationPress={handleLocationPress}
           onNotificationPress={handleNotificationPress}
           onInstantBookPress={handleInstantBookPress}
           onSchedulePress={handleSchedulePress}
           unreadCount={ongoingBookingsCount}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
         />
 
-        {/* 2. Recently Booked Services (Active live-tracking or one-tap rebooking) */}
         <HomeRecentBookings />
 
-        {/* 3. Promotional Banners (Real Festival Cleaning, Summer Heat AC Jet Wash) */}
-        {banners.length > 0 && (
-          <PromoBanner banners={banners} onPress={handleBannerPress} />
-        )}
-
-        {/* 4. HomeEase Pass Banner (Buy One Pass Three Visits FREE) */}
-        <HomeEasePassBanner onPress={handlePassPress} />
-
-        {/* 5. Exclusive Offers & Active Promo Coupons (WELCOME50, MEGA100) */}
-        <HomeOffersSection />
-
-        {/* 6. Explore Services: Real Backend Explore Services + Categories Grid */}
         <ExploreServicesGrid
-          services={exploreServices}
-          isLoading={isExploreLoading}
-          isError={isExploreError}
-          onRetry={refetchExplore}
+          services={services}
+          featuredServices={effectiveFeatured}
+          searchQuery={searchQuery}
+          isLoading={isServicesLoading}
+          isError={isServicesError}
+          onRetry={refetchServices}
           onSelectService={handleSelectService}
           onViewAllPress={handleViewAllPress}
+          onClearSearch={() => setSearchQuery('')}
         />
       </ScrollView>
     </View>

@@ -1,19 +1,16 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   View,
   Text,
   StyleSheet,
   Pressable,
-  Dimensions,
+  TextInput,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useUserLocation } from '../../hooks/useUserLocation';
-
-const { width: SCREEN_W } = Dimensions.get('window');
+import { useLanguage } from '../../i18n';
 
 interface HomeHeroSectionProps {
   onLocationPress?: () => void;
@@ -21,7 +18,11 @@ interface HomeHeroSectionProps {
   onInstantBookPress?: () => void;
   onSchedulePress?: () => void;
   unreadCount?: number;
+  searchQuery?: string;
+  onSearchChange?: (text: string) => void;
 }
+
+const PRIMARY_BLUE = '#155EEF';
 
 export function HomeHeroSection({
   onLocationPress,
@@ -29,19 +30,22 @@ export function HomeHeroSection({
   onInstantBookPress,
   onSchedulePress,
   unreadCount,
+  searchQuery = '',
+  onSearchChange,
 }: HomeHeroSectionProps) {
   const insets = useSafeAreaInsets();
   const { address, loading: isLocationLoading } = useUserLocation();
-  const [activeActionDot, setActiveActionDot] = useState(0);
+  const { language, toggleLanguage, t } = useLanguage();
 
-  const areaTitle = address?.area || address?.city || (isLocationLoading ? 'Detecting...' : 'Select Location');
+  const areaTitle =
+    address?.area || address?.city || (isLocationLoading ? 'Detecting...' : 'Select Location');
   const fullAddress =
     address?.formattedAddress ||
     (address?.area && address?.city
       ? `${address.area}, ${address.city}${address.pincode ? ` - ${address.pincode}` : ''}`
       : isLocationLoading
-      ? 'Detecting your delivery location...'
-      : 'Tap to select delivery location');
+      ? 'Detecting your service location...'
+      : 'Tap to choose your service address');
 
   const handleLocation = () => {
     if (onLocationPress) onLocationPress();
@@ -54,42 +58,34 @@ export function HomeHeroSection({
   };
 
   const handleInstant = () => {
-    setActiveActionDot(0);
     if (onInstantBookPress) onInstantBookPress();
-    else router.push({ pathname: '/booking/date-time', params: { bookingType: 'INSTANT' } });
+    else router.push({ pathname: '/(tabs)/categories', params: { bookingType: 'INSTANT' } });
   };
 
   const handleSchedule = () => {
-    setActiveActionDot(1);
     if (onSchedulePress) onSchedulePress();
-    else router.push({ pathname: '/booking/date-time', params: { bookingType: 'SCHEDULED' } });
+    else router.push({ pathname: '/(tabs)/categories', params: { bookingType: 'SCHEDULED' } });
   };
 
   return (
-    <LinearGradient
-      colors={['#0052FF', '#0066FF', '#0A74FF']}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 0.8, y: 1 }}
-      style={[styles.container, { paddingTop: Math.max(insets.top, 24) + 6 }]}
-    >
-      {/* ── 1. Top Bar: Location & Right Actions ── */}
+    <View style={[styles.container, { paddingTop: Math.max(insets.top, 20) + 8 }]}>
+      {/* Top Bar: Location + Language Toggle + Notifications */}
       <View style={styles.topBar}>
-        {/* Location selector */}
         <Pressable
           style={styles.locationContainer}
           onPress={handleLocation}
           accessibilityRole="button"
-          accessibilityLabel={`Selected location: ${areaTitle}`}
+          accessibilityLabel={`Location: ${areaTitle}`}
         >
           <View style={styles.locationPinCircle}>
-            <Ionicons name="location-sharp" size={20} color="#FFFFFF" />
+            <Ionicons name="location-sharp" size={18} color="#FFFFFF" />
           </View>
           <View style={styles.locationTextCol}>
             <View style={styles.locationTitleRow}>
               <Text style={styles.locationTitle} numberOfLines={1}>
                 {areaTitle}
               </Text>
-              <Ionicons name="chevron-down" size={14} color="#FFFFFF" style={{ marginLeft: 3 }} />
+              <Ionicons name="chevron-down" size={14} color="#FFFFFF" style={{ marginLeft: 4 }} />
             </View>
             <Text style={styles.locationSub} numberOfLines={1}>
               {fullAddress}
@@ -97,38 +93,25 @@ export function HomeHeroSection({
           </View>
         </Pressable>
 
-        {/* Right actions: Earn ₹200 & Notification Bell */}
         <View style={styles.rightActionsRow}>
-          {/* Earn ₹200 capsule */}
           <Pressable
-            style={styles.earnButton}
-            onPress={() => router.push('/profile/wallet')}
+            style={styles.langChip}
+            onPress={() => void toggleLanguage()}
             accessibilityRole="button"
-            accessibilityLabel="Earn ₹200 wallet referral"
+            accessibilityLabel="Switch language between English and Telugu"
           >
-            {/* 3D Stacked Gold Coins */}
-            <View style={styles.coinGraphic}>
-              <View style={styles.coinBack}>
-                <Text style={styles.coinBackText}>₹</Text>
-              </View>
-              <View style={styles.coinFront}>
-                <Text style={styles.coinFrontText}>₹</Text>
-              </View>
-            </View>
-            <View style={styles.earnTextCol}>
-              <Text style={styles.earnLabel}>Earn</Text>
-              <Text style={styles.earnAmount}>₹200</Text>
-            </View>
+            <Text style={[styles.langText, language === 'en' && styles.langActive]}>EN</Text>
+            <Text style={styles.langSep}>|</Text>
+            <Text style={[styles.langText, language === 'te' && styles.langActive]}>తె</Text>
           </Pressable>
 
-          {/* Bell with dynamic active badge */}
           <Pressable
             style={styles.bellButton}
             onPress={handleNotification}
             accessibilityRole="button"
             accessibilityLabel={`Notifications${unreadCount ? `, ${unreadCount} active` : ''}`}
           >
-            <Ionicons name="notifications" size={20} color="#FFFFFF" />
+            <Ionicons name="notifications-outline" size={20} color="#FFFFFF" />
             {unreadCount != null && unreadCount > 0 ? (
               <View style={styles.bellBadge}>
                 <Text style={styles.bellBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
@@ -138,137 +121,96 @@ export function HomeHeroSection({
         </View>
       </View>
 
-      {/* ── 2. Hero Headline & Cleaning Character ── */}
-      <View style={styles.heroContentRow}>
-        <View style={styles.heroTextCol}>
-          {/* HomeEase brand label */}
-          <View style={styles.brandRow}>
-            <Ionicons name="home" size={16} color="#FFFFFF" style={{ marginRight: 6 }} />
-            <Text style={styles.brandName}>HomeEase</Text>
-          </View>
-
-          {/* Main 3-line headline with 16+ in bright golden yellow */}
-          <View style={styles.headlineWrapper}>
-            <Text style={styles.heroHeading}>
-              One professional,{'\n'}
-              <Text style={styles.heroHighlight}>16+</Text> home cleaning{'\n'}
-              services
-            </Text>
-            {/* Stylized Golden Curved Accent Swoosh */}
-            <View style={styles.swooshArc} />
-          </View>
-        </View>
-
-        {/* Hero Cleaning Character Illustration */}
-        <View style={styles.heroImageWrapper}>
-          <Image
-            source={require('../../../assets/images/hero_cleaner.png')}
-            style={styles.heroImage}
-            contentFit="contain"
-            transition={150}
-          />
-        </View>
+      {/* Clean Brand & Hero Value Proposition */}
+      <View style={styles.heroCopy}>
+        <Text style={styles.brandTag}>{t('brandName')}</Text>
+        <Text style={styles.heroTitle}>{t('heroTitle')}</Text>
+        <Text style={styles.heroSubtitle}>{t('heroSubtitle')}</Text>
       </View>
 
-      {/* ── 3. Quick Action Cards (Solid White Cards with Native View container) ── */}
+      {/* Search Services Bar */}
+      <View style={styles.searchContainer}>
+        <Ionicons name="search" size={18} color={PRIMARY_BLUE} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder={t('searchPlaceholder')}
+          placeholderTextColor="#64748B"
+          value={searchQuery}
+          onChangeText={onSearchChange}
+          returnKeyType="search"
+          autoCapitalize="none"
+          autoCorrect={false}
+          accessibilityLabel={t('searchPlaceholder')}
+        />
+        {searchQuery.length > 0 ? (
+          <Pressable
+            onPress={() => onSearchChange?.('')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={t('clearSearch')}
+          >
+            <Ionicons name="close-circle" size={18} color="#64748B" />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {/* Two Clear Direct-Booking Quick Actions */}
       <View style={styles.quickCardsRow}>
-        {/* Left Card: Book Instant Service */}
-        <View style={styles.quickCard}>
-          <Pressable
-            style={styles.cardPressable}
-            onPress={handleInstant}
-            accessibilityRole="button"
-            accessibilityLabel="Book Instant Service in 10 mins"
-          >
-            <View style={styles.cardLeftCol}>
-              <Ionicons name="flash" size={24} color="#0052FF" style={styles.cardHeaderIcon} />
-              <Text style={styles.cardTitle}>
-                {'Book Instant\nService'}
-              </Text>
-              {/* ⚡ 10 mins Pill */}
-              <View style={styles.instantPill}>
-                <Text style={styles.instantLightning}>⚡</Text>
-                <Text style={styles.instantPillText}>10 mins</Text>
-              </View>
-            </View>
+        <Pressable
+          style={({ pressed }) => [styles.quickCard, pressed && styles.quickCardPressed]}
+          onPress={handleInstant}
+          accessibilityRole="button"
+          accessibilityLabel={t('bookInstant')}
+        >
+          <View style={styles.quickIconCircle}>
+            <Ionicons name="flash" size={20} color={PRIMARY_BLUE} />
+          </View>
+          <View style={styles.quickTextWrap}>
+            <Text style={styles.quickTitle} numberOfLines={1}>
+              {t('bookInstant')}
+            </Text>
+            <Text style={styles.quickSub} numberOfLines={1}>
+              {t('bookInstantSub')}
+            </Text>
+          </View>
+        </Pressable>
 
-            {/* Right: 3D Stopwatch Graphic */}
-            <View style={styles.stopwatchGraphic}>
-              <View style={styles.stopwatchPlunger} />
-              <View style={styles.stopwatchDial}>
-                <Text style={styles.stopwatchTimeText}>10</Text>
-                <Text style={styles.stopwatchSubText}>mins</Text>
-              </View>
-            </View>
-          </Pressable>
-        </View>
-
-        {/* Right Card: Schedule for Later */}
-        <View style={styles.quickCard}>
-          <Pressable
-            style={styles.cardPressable}
-            onPress={handleSchedule}
-            accessibilityRole="button"
-            accessibilityLabel="Schedule for Later today at 2 pm"
-          >
-            <View style={styles.cardLeftCol}>
-              <Ionicons name="calendar" size={24} color="#0052FF" style={styles.cardHeaderIcon} />
-              <Text style={styles.cardTitle}>
-                {'Schedule for\nLater'}
-              </Text>
-              {/* Today, 2 pm Pill */}
-              <View style={styles.schedulePill}>
-                <Text style={styles.schedulePillText}>Today, 2 pm</Text>
-              </View>
-            </View>
-
-            {/* Right: 3D Calendar Sheet + Clock Graphic */}
-            <View style={styles.calendarGraphic}>
-              <View style={styles.calendarSheet}>
-                <View style={styles.calendarTopBar} />
-                <View style={styles.calendarGrid}>
-                  <View style={styles.calendarDot} />
-                  <View style={styles.calendarDot} />
-                  <View style={styles.calendarDot} />
-                  <View style={styles.calendarDot} />
-                </View>
-                <View style={styles.calendarGrid}>
-                  <View style={styles.calendarDot} />
-                  <View style={styles.calendarDot} />
-                  <View style={styles.calendarDot} />
-                  <View style={styles.calendarDot} />
-                </View>
-              </View>
-              <View style={styles.calendarClock}>
-                <Ionicons name="time" size={14} color="#0052FF" />
-              </View>
-            </View>
-          </Pressable>
-        </View>
+        <Pressable
+          style={({ pressed }) => [styles.quickCard, pressed && styles.quickCardPressed]}
+          onPress={handleSchedule}
+          accessibilityRole="button"
+          accessibilityLabel={t('scheduleLater')}
+        >
+          <View style={styles.quickIconCircle}>
+            <Ionicons name="calendar" size={20} color={PRIMARY_BLUE} />
+          </View>
+          <View style={styles.quickTextWrap}>
+            <Text style={styles.quickTitle} numberOfLines={1}>
+              {t('scheduleLater')}
+            </Text>
+            <Text style={styles.quickSub} numberOfLines={1}>
+              {t('scheduleLaterSub')}
+            </Text>
+          </View>
+        </Pressable>
       </View>
-
-      {/* ── 4. Action Cards 3 Pagination Dots ── */}
-      <View style={styles.actionPaginationRow}>
-        <View style={[styles.actionDot, activeActionDot === 0 && styles.actionActiveDot]} />
-        <View style={[styles.actionDot, activeActionDot === 1 && styles.actionActiveDot]} />
-        <View style={[styles.actionDot, activeActionDot === 2 && styles.actionActiveDot]} />
-      </View>
-    </LinearGradient>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    paddingBottom: 16,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
+    backgroundColor: PRIMARY_BLUE,
+    paddingBottom: 20,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
   },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    marginBottom: 8,
+    marginBottom: 14,
   },
   locationContainer: {
     flexDirection: 'row',
@@ -277,7 +219,13 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   locationPinCircle: {
-    marginRight: 6,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
   },
   locationTextCol: {
     flex: 1,
@@ -287,15 +235,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   locationTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '800',
     color: '#FFFFFF',
-    letterSpacing: -0.2,
   },
   locationSub: {
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.90)',
-    fontWeight: '500',
+    fontSize: 11.5,
+    color: 'rgba(255, 255, 255, 0.86)',
     marginTop: 1,
   },
   rightActionsRow: {
@@ -303,80 +249,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  earnButton: {
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
-    borderColor: 'rgba(255, 255, 255, 0.35)',
-    borderWidth: 1,
-    borderRadius: 22,
+  langChip: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    borderRadius: 10,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    gap: 6,
-  },
-  coinGraphic: {
-    width: 22,
-    height: 20,
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  coinBack: {
-    position: 'absolute',
-    left: 0,
-    top: 2,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#F59E0B',
-    borderColor: '#FDE68A',
+    paddingVertical: 7,
     borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: 'rgba(255, 255, 255, 0.28)',
+    gap: 4,
   },
-  coinBackText: {
-    fontSize: 8,
-    fontWeight: '800',
-    color: '#78350F',
-  },
-  coinFront: {
-    position: 'absolute',
-    left: 7,
-    top: 0,
-    width: 15,
-    height: 15,
-    borderRadius: 7.5,
-    backgroundColor: '#FBBF24',
-    borderColor: '#FEF08A',
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  coinFrontText: {
-    fontSize: 9,
-    fontWeight: '900',
-    color: '#92400E',
-  },
-  earnTextCol: {
-    justifyContent: 'center',
-  },
-  earnLabel: {
-    fontSize: 9,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    lineHeight: 11,
-  },
-  earnAmount: {
+  langText: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.72)',
+  },
+  langActive: {
     color: '#FFFFFF',
-    lineHeight: 14,
+    fontWeight: '800',
+  },
+  langSep: {
+    fontSize: 11,
+    color: 'rgba(255, 255, 255, 0.5)',
   },
   bellButton: {
     width: 38,
     height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
-    borderColor: 'rgba(255, 255, 255, 0.35)',
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    borderColor: 'rgba(255, 255, 255, 0.28)',
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -387,250 +289,99 @@ const styles = StyleSheet.create({
     top: 3,
     right: 3,
     backgroundColor: '#EF4444',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 15,
+    height: 15,
+    borderRadius: 7.5,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.2,
-    borderColor: '#0052FF',
+    borderWidth: 1.5,
+    borderColor: PRIMARY_BLUE,
   },
   bellBadgeText: {
     color: '#FFFFFF',
-    fontSize: 8,
+    fontSize: 8.5,
     fontWeight: '800',
   },
-  heroContentRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
+  heroCopy: {
     paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 4,
-    position: 'relative',
-    minHeight: 152,
+    marginBottom: 14,
   },
-  heroTextCol: {
-    flex: 1,
-    paddingRight: 130,
-    zIndex: 2,
-  },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  brandName: {
-    fontSize: 16,
+  brandTag: {
+    fontSize: 12,
     fontWeight: '800',
-    color: '#FFFFFF',
-    letterSpacing: -0.2,
+    color: 'rgba(255, 255, 255, 0.86)',
+    textTransform: 'uppercase',
+    letterSpacing: 0.9,
+    marginBottom: 4,
   },
-  headlineWrapper: {
-    position: 'relative',
-  },
-  heroHeading: {
+  heroTitle: {
     fontSize: 22,
     fontWeight: '800',
     color: '#FFFFFF',
     lineHeight: 28,
-    letterSpacing: -0.4,
+    letterSpacing: -0.3,
   },
-  heroHighlight: {
-    color: '#FACC15',
-    fontWeight: '900',
+  heroSubtitle: {
+    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.88)',
+    marginTop: 5,
+    lineHeight: 18,
   },
-  swooshArc: {
-    marginTop: 4,
-    width: 80,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#FACC15',
+  searchContainer: {
+    marginHorizontal: 16,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14,
   },
-  heroImageWrapper: {
-    position: 'absolute',
-    right: 4,
-    bottom: -6,
-    width: 175,
-    height: 160,
-    zIndex: 1,
-  },
-  heroImage: {
-    width: '100%',
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: '#0F172A',
     height: '100%',
   },
   quickCardsRow: {
     flexDirection: 'row',
     paddingHorizontal: 16,
-    gap: 12,
-    marginTop: 10,
+    gap: 10,
   },
   quickCard: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    minHeight: 106,
-    elevation: 4,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    overflow: 'hidden',
-  },
-  cardPressable: {
-    flex: 1,
-    padding: 12,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 10,
+    minHeight: 58,
   },
-  cardLeftCol: {
+  quickCardPressed: {
+    opacity: 0.9,
+  },
+  quickIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#EEF4FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickTextWrap: {
     flex: 1,
-    justifyContent: 'space-between',
-    paddingRight: 4,
   },
-  cardHeaderIcon: {
-    marginBottom: 4,
-  },
-  cardTitle: {
-    fontSize: 13.5,
-    fontWeight: '800',
-    color: '#0F172A',
-    lineHeight: 17,
-    letterSpacing: -0.2,
-  },
-  instantPill: {
-    backgroundColor: '#EFF6FF',
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 3.5,
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 3,
-    marginTop: 6,
-  },
-  instantLightning: {
-    fontSize: 11,
-  },
-  instantPillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#0052FF',
-  },
-  schedulePill: {
-    backgroundColor: '#EFF6FF',
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 3.5,
-    alignSelf: 'flex-start',
-    marginTop: 6,
-  },
-  schedulePillText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#0052FF',
-  },
-  stopwatchGraphic: {
-    width: 48,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  stopwatchPlunger: {
-    position: 'absolute',
-    top: 0,
-    width: 10,
-    height: 4,
-    backgroundColor: '#0052FF',
-    borderRadius: 2,
-    zIndex: 2,
-  },
-  stopwatchDial: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 2.5,
-    borderColor: '#0052FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  stopwatchTimeText: {
+  quickTitle: {
     fontSize: 13,
-    fontWeight: '900',
+    fontWeight: '800',
     color: '#0F172A',
-    lineHeight: 14,
   },
-  stopwatchSubText: {
-    fontSize: 8,
-    fontWeight: '700',
-    color: '#0052FF',
-    lineHeight: 9,
-  },
-  calendarGraphic: {
-    width: 50,
-    height: 52,
-    position: 'relative',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  calendarSheet: {
-    width: 42,
-    height: 40,
-    borderRadius: 6,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#0052FF',
-    overflow: 'hidden',
-  },
-  calendarTopBar: {
-    height: 9,
-    backgroundColor: '#0052FF',
-    width: '100%',
-  },
-  calendarGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    paddingTop: 4,
-    paddingHorizontal: 4,
-  },
-  calendarDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#94A3B8',
-  },
-  calendarClock: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#0052FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionPaginationRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 10,
-  },
-  actionDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.45)',
-  },
-  actionActiveDot: {
-    width: 16,
-    backgroundColor: '#FFFFFF',
+  quickSub: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 1,
   },
 });

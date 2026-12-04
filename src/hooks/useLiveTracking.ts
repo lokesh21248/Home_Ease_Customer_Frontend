@@ -11,7 +11,6 @@ import {
 } from '../api/client';
 import {
   RouteRequestError,
-  calculateBearing,
   fetchBookingRoute,
   formatDistance,
   formatDuration,
@@ -24,12 +23,14 @@ import {
   parseLocationTimestamp,
 } from '../services/trackingMath';
 import { isValidCoordinate, type LatLngCoordinate } from '../services/coordinates';
-import { computeRemaining, projectOntoRoute, remainingRoadPolyline } from '../services/routeGeometry';
+import { resolvePartnerBearing } from '../services/mapMarkers';
+import { computeRemaining, projectOntoRoute, sliceRemainingRoute } from '../services/routeGeometry';
 import {
   ROUTE_POLICY,
   backoffMs,
   classifyRouteFailure,
   decideRouteFetch,
+  gpsRouteNotice,
   initialRoutePolicyState,
   nextOffRouteStrikes,
   type RouteFailure,
@@ -48,6 +49,7 @@ type ConnectionStatus = 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'AUTH_ERRO
 interface UseLiveTrackingProps {
   bookingId?: string;
   status?: string;
+  workerId?: string | null;
   /** Booking has an assigned worker and is in a travel status. */
   enabled?: boolean;
   /** HTTP fallback poll interval, used ONLY while the WebSocket is disconnected. */
@@ -69,6 +71,7 @@ const isTerminalForTravel = (s?: string) =>
 export function useLiveTracking({
   bookingId,
   status,
+  workerId,
   enabled = true,
   pollIntervalMs = 7_000,
   onBookingEvent,
@@ -81,11 +84,15 @@ export function useLiveTracking({
   const [route, setRoute] = useState<BookingRoute | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeFailure, setRouteFailure] = useState<RouteFailure | null>(null);
+  const routeFailureRef = useRef<RouteFailure | null>(null);
+  routeFailureRef.current = routeFailure;
   const [trackingEnded, setTrackingEnded] = useState(false);
   const [lastUpdateTimestamp, setLastUpdateTimestamp] = useState<number | null>(null);
   const [isGpsStale, setIsGpsStale] = useState(false);
   /** Server-side tracking phase + partner device state (why there may be no location). */
   const [serverSnapshot, setServerSnapshot] = useState<TrackingSnapshot | null>(null);
+  const serverSnapshotRef = useRef<TrackingSnapshot | null>(null);
+  serverSnapshotRef.current = serverSnapshot;
   // Wall clock for display-only derivations (route age). Updated by the 5 s staleness timer, never in render.
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -105,8 +112,16 @@ export function useLiveTracking({
   const lastUpdateRef = useRef<number | null>(null);
   /** This phone's clock when the last accepted frame ARRIVED: freshness / "updated X s ago" (immune to clock skew). */
   const lastReceivedRef = useRef<number | null>(null);
+  /** Server-assigned monotonic sequence counter: discards out-of-order packets. */
+  const lastSequenceRef = useRef<number | null>(null);
+  /** Segment index along the route for EatClub-style progressive route shortening without jumps. */
+  const lastSegmentIndexRef = useRef<number>(0);
+  /** Timestamp of the last location message received over WebSocket. */
+  const lastSocketLocationAtRef = useRef<number | null>(null);
 
   const policyRef = useRef(initialRoutePolicyState());
+  /** Last route outcome written to the log, so only changes are logged. */
+  const routeLogRef = useRef('');
   const failuresRef = useRef(0);
   const routeSeqRef = useRef(0);
   const routeAbortRef = useRef<AbortController | null>(null);
@@ -155,7 +170,15 @@ export function useLiveTracking({
     try {
       const result = await fetchBookingRoute(id, reason, controller.signal);
       if (!isCurrent()) return;
+      // Diagnostics for device testing (adb logcat): outcome only, never coordinates or credentials.
+      if (routeLogRef.current !== 'OK') {
+        routeLogRef.current = 'OK';
+        console.log(
+          `[LiveRoute] booking ${id}: road route received (${result.polylineCoordinates.length} points, ${result.distanceMeters} m)`,
+        );
+      }
       routeRef.current = result;
+      lastSegmentIndexRef.current = 0;
       setRoute(result);
       setRouteFailure(null);
       failuresRef.current = 0;
@@ -168,6 +191,11 @@ export function useLiveTracking({
       const failure =
         error instanceof RouteRequestError ? error.failure : classifyRouteFailure({ network: true });
       failuresRef.current += 1;
+      const outcome = `HTTP ${failure.status ?? 'none'} ${failure.code}`;
+      if (routeLogRef.current !== outcome) {
+        routeLogRef.current = outcome;
+        console.warn(`[LiveRoute] booking ${id}: GET /tracking/{bookingId}/route failed: ${outcome}`);
+      }
       setRouteFailure(failure);
       if (failure.fatal) {
         policy.fatal = true;
@@ -204,7 +232,11 @@ export function useLiveTracking({
   }, [cancelRouteWork]);
 
   const applyLocation = useCallback(
-    (payload: TrackingLocationResponse & Record<string, any>, expectedBookingId: string) => {
+    (
+      payload: TrackingLocationResponse & Record<string, any>,
+      expectedBookingId: string,
+      source: 'WS' | 'REST' = 'WS',
+    ) => {
       if (expectedBookingId !== activeBookingIdRef.current) return;
       // Cross-booking guard: a frame that names another booking is dropped.
       if (payload.bookingId && payload.bookingId !== expectedBookingId) return;
@@ -222,12 +254,21 @@ export function useLiveTracking({
       const longitude = payload.longitude ?? payload.lng;
       if (payload.found === false || !isValidCoordinate(latitude ?? NaN, longitude ?? NaN)) return;
 
-      // A cached/unversioned position is not a new GPS fix. Never manufacture its device timestamp from
-      // this customer's clock: that can make an old location appear LIVE and move the worker backward.
-      // The tracking microservice supplies timestamp (device) and serverTimestamp (receipt).
-      const rawTimestamp = payload.timestamp ?? payload.updatedAt ?? payload.serverTimestamp;
-      const timestamp = parseLocationTimestamp(rawTimestamp);
-      if (timestamp === null) return;
+      const rawTimestamp = payload.timestamp ?? payload.serverTimestamp ?? payload.updatedAt;
+      const parsedTimestamp = parseLocationTimestamp(rawTimestamp);
+      // Reject frames without an authoritative timestamp from device or server — never substitute Date.now() for GPS
+      if (parsedTimestamp === null || !Number.isFinite(parsedTimestamp) || parsedTimestamp <= 0) return;
+      const timestamp = parsedTimestamp;
+
+      // Validate sequence number without mutating lastSequenceRef until ALL checks succeed
+      const incomingSeq =
+        typeof payload.sequenceNumber === 'number' && Number.isFinite(payload.sequenceNumber)
+          ? payload.sequenceNumber
+          : null;
+      if (incomingSeq !== null && lastSequenceRef.current !== null && incomingSeq <= lastSequenceRef.current) {
+        return;
+      }
+
       // Out-of-order / replayed / future-dated frames never overwrite a newer position.
       if (!isAcceptableLocationTimestamp(timestamp, lastUpdateRef.current)) return;
 
@@ -241,38 +282,84 @@ export function useLiveTracking({
         return;
       }
 
-      const incomingBearing = payload.heading ?? payload.bearing;
-      const bearing =
-        typeof incomingBearing === 'number' && Number.isFinite(incomingBearing)
-          ? incomingBearing
-          : previous
-            ? calculateBearing(previous.lat, previous.lng, latitude!, longitude!)
-            : 0;
+      const now = Date.now();
+      let effectiveReceivedAt = now;
+      if (source === 'REST') {
+        const serverResponseMs =
+          typeof payload.responseServerTimeMs === 'number' && Number.isFinite(payload.responseServerTimeMs)
+            ? payload.responseServerTimeMs
+            : null;
+        const authoritativeServerTs = parseLocationTimestamp(payload.serverTimestamp);
+        let restAgeMs: number | null = null;
+        if (serverResponseMs !== null && authoritativeServerTs !== null) {
+          restAgeMs = Math.max(0, serverResponseMs - authoritativeServerTs);
+        } else if (typeof payload.ageSeconds === 'number' && Number.isFinite(payload.ageSeconds)) {
+          restAgeMs = Math.max(0, payload.ageSeconds * 1000);
+        } else if (
+          serverSnapshotRef.current &&
+          serverSnapshotRef.current.bookingId === expectedBookingId &&
+          typeof serverSnapshotRef.current.lastUpdateAgeSeconds === 'number' &&
+          Number.isFinite(serverSnapshotRef.current.lastUpdateAgeSeconds)
+        ) {
+          restAgeMs = Math.max(0, serverSnapshotRef.current.lastUpdateAgeSeconds * 1000);
+        } else if (authoritativeServerTs !== null && authoritativeServerTs <= now + 5000) {
+          restAgeMs = Math.max(0, now - authoritativeServerTs);
+        }
+        if (restAgeMs !== null) {
+          effectiveReceivedAt = now - restAgeMs;
+        }
+      }
+      const frameStale = isLocationStale(effectiveReceivedAt, now, GPS_STALE_MS);
+
+      // The genuine device heading while moving. A stationary phone reports 0 / -1 and noisy fixes imply random
+      // directions, so in those cases the last bearing is held: the marker never spins or snaps north.
+      const bearing = resolvePartnerBearing({
+        heading: payload.heading ?? payload.bearing,
+        speedMps: payload.speed ?? payload.speedMetersPerSecond,
+        previous,
+        next: { lat: latitude!, lng: longitude! },
+      });
       const next: PartnerCoordinate = { lat: latitude!, lng: longitude!, bearing };
 
+      if (incomingSeq !== null) {
+        lastSequenceRef.current = incomingSeq;
+      }
+      if (!partnerRef.current) {
+        console.log(`[LiveRoute] booking ${expectedBookingId}: first partner location received via ${source}`);
+      }
       partnerRef.current = next;
       lastUpdateRef.current = timestamp;
-      const receivedAt = Date.now();
-      lastReceivedRef.current = receivedAt;
+      lastReceivedRef.current = effectiveReceivedAt;
       setPartnerPos(next);
       setHasPartnerLocation(true);
-      setLastUpdateTimestamp(receivedAt);
-      setIsGpsStale(false);
+      setLastUpdateTimestamp(effectiveReceivedAt);
+      setIsGpsStale(frameStale);
 
-      // Fresh worker fix clears any prior location-unavailable failure backoff so INITIAL route fetch runs immediately
+      // Promptly retry an initial route only when failure was due to missing worker location.
+      // Do NOT clear retry backoff for auth, rate-limit, or configuration errors.
       if (!policyRef.current.hasRoute) {
-        policyRef.current.retryNotBefore = null;
-        failuresRef.current = 0;
+        const currentFailure = routeFailureRef.current;
+        const canRetryNow =
+          !currentFailure ||
+          currentFailure.code === 'WORKER_LOCATION_UNAVAILABLE' ||
+          currentFailure.code === 'WORKER_LOCATION_STALE';
+        if (canRetryNow) {
+          policyRef.current.retryNotBefore = null;
+          failuresRef.current = 0;
+        }
       }
 
-      // Off-route detection against the current road polyline (no network involved).
+      // Off-route detection against the current road polyline with windowed progress tracking.
       const currentRoute = routeRef.current;
       if (currentRoute) {
         const progress = projectOntoRoute(
           { latitude: next.lat, longitude: next.lng },
           currentRoute.polylineCoordinates,
+          lastSegmentIndexRef.current,
+          ROUTE_POLICY.OFF_ROUTE_METERS,
         );
         if (progress) {
+          lastSegmentIndexRef.current = progress.segmentIndex;
           policyRef.current.offRouteStrikes = nextOffRouteStrikes(
             policyRef.current.offRouteStrikes,
             progress.distanceFromRouteMeters,
@@ -290,11 +377,15 @@ export function useLiveTracking({
     cancelRouteWork();
     policyRef.current = initialRoutePolicyState();
     failuresRef.current = 0;
+    routeLogRef.current = '';
     authBlockedRef.current = false;
     partnerRef.current = null;
     routeRef.current = null;
     lastUpdateRef.current = null;
     lastReceivedRef.current = null;
+    lastSequenceRef.current = null;
+    lastSegmentIndexRef.current = 0;
+    lastSocketLocationAtRef.current = null;
     setServerSnapshot(null);
     setPartnerPos(null);
     setHasPartnerLocation(false);
@@ -305,6 +396,49 @@ export function useLiveTracking({
     setIsGpsStale(false);
     setTrackingError(null);
   }, [bookingId, cancelRouteWork]);
+
+  // Reset stale partner coordinates & polyline if the booking returns to SEARCHING or is reassigned.
+  useEffect(() => {
+    if (!bookingId) return;
+    if (status === 'SEARCHING' || status === 'WORKER_NOT_FOUND') {
+      partnerRef.current = null;
+      routeRef.current = null;
+      lastUpdateRef.current = null;
+      lastReceivedRef.current = null;
+      lastSequenceRef.current = null;
+      lastSegmentIndexRef.current = 0;
+      policyRef.current = initialRoutePolicyState();
+      setPartnerPos(null);
+      setHasPartnerLocation(false);
+      setRoute(null);
+      setRouteFailure(null);
+      setLastUpdateTimestamp(null);
+      setIsGpsStale(false);
+    }
+  }, [bookingId, status]);
+
+  const previousWorkerIdRef = useRef<string | null | undefined>(workerId);
+  useEffect(() => {
+    const prev = previousWorkerIdRef.current;
+    previousWorkerIdRef.current = workerId;
+    if (prev && workerId && prev !== workerId) {
+      // Reassigned directly from one worker to another: drop old partner's marker, route & sequence floor.
+      cancelRouteWork();
+      partnerRef.current = null;
+      routeRef.current = null;
+      lastUpdateRef.current = null;
+      lastReceivedRef.current = null;
+      lastSequenceRef.current = null;
+      lastSegmentIndexRef.current = 0;
+      policyRef.current = initialRoutePolicyState();
+      setPartnerPos(null);
+      setHasPartnerLocation(false);
+      setRoute(null);
+      setRouteFailure(null);
+      setLastUpdateTimestamp(null);
+      setIsGpsStale(false);
+    }
+  }, [workerId, cancelRouteWork]);
 
   // ───────────────────────── booking status -> tracking lifecycle ─────────────────────────
 
@@ -407,10 +541,7 @@ export function useLiveTracking({
     const sub1 = client.subscribe(`/topic/tracking/${id}`, (message) => {
       handleFrameRef.current(message.body, id);
     });
-    const sub2 = client.subscribe(`/topic/track/${id}`, (message) => {
-      handleFrameRef.current(message.body, id);
-    });
-    trackingSubRef.current = [sub1, sub2];
+    trackingSubRef.current = [sub1];
   }, []);
 
   const handleFrame = useCallback(
@@ -434,10 +565,11 @@ export function useLiveTracking({
       );
       const isLocationFrame = hasCoords && (!event.type || event.type === 'WORKER_LOCATION_UPDATED');
       if (isLocationFrame) {
-        if (trackingActiveRef.current) applyLocation(event, id);
+        lastSocketLocationAtRef.current = Date.now();
+        if (trackingActiveRef.current) applyLocation(event, id, 'WS');
         return;
       }
-      applyLocation(event, id); // stop-type frames end tracking
+      applyLocation(event, id, 'WS'); // stop-type frames end tracking
       onBookingEventRef.current?.(event);
     },
     [applyLocation],
@@ -463,7 +595,7 @@ export function useLiveTracking({
       heartbeatOutgoing: 10000,
       // Fresh credentials on EVERY (re)connect, so an expired token is never replayed after a network drop.
       beforeConnect: async (c) => {
-        const headers = await getAuthHeaders();
+        const headers = await getAuthHeaders(true, id);
         if (cancelled) return;
         c.connectHeaders = headers;
       },
@@ -506,7 +638,7 @@ export function useLiveTracking({
         setSocketConnected(false);
         if (/401|403|unauthori[sz]ed|forbidden|expired|verified sign-in|not authorized/i.test(detail)) {
           setConnectionStatus('AUTH_ERROR');
-          setTrackingError('Your session cannot access this booking. Please sign in again.');
+          setTrackingError('This booking cannot be tracked from this phone.');
           authBlockedRef.current = true;
           void client.deactivate();
         } else {
@@ -560,13 +692,13 @@ export function useLiveTracking({
     pollAbortRef.current = controller;
     try {
       const location = await trackingApi.getLatestLocation(id, controller.signal);
-      if (!controller.signal.aborted) applyLocation(location as any, id);
+      if (!controller.signal.aborted) applyLocation(location as any, id, 'REST');
     } catch (error) {
       if (!(error instanceof Error && error.name === 'AbortError')) {
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           authBlockedRef.current = true;
           setConnectionStatus('AUTH_ERROR');
-          setTrackingError('Your session cannot access this booking. Please sign in again.');
+          setTrackingError('This booking cannot be tracked from this phone.');
         }
       }
     } finally {
@@ -578,23 +710,27 @@ export function useLiveTracking({
     refreshLocationRef.current = refreshLocation;
   }, [refreshLocation]);
 
-  // ───────────────────────── 7-second periodic location & route sync ─────────────────────────
-  // Continuous 7-second location & route synchronization loop requested by user.
-  // Runs continuously while tracking is active (7000ms cadence) to guarantee fresh worker GPS
-  // and prompt route updates even if WebSocket frames are idle or delayed.
+  // ───────────────────────── periodic location & route sync ─────────────────────────
+  // WebSocket is primary. REST supplies the initial position and recovers missing/stale broadcasts:
+  // a connected STOMP socket does NOT prove that GPS fixes are arriving, so the poll also fires when the
+  // socket has been silent. This avoids a duplicate HTTP request for every valid real-time GPS frame.
   useEffect(() => {
     if (!trackingActive) return;
-    // Immediate refresh on mount or status change
     void refreshLocation();
     const interval = Math.max(3000, pollIntervalMs);
     const timer = setInterval(() => {
-      void refreshLocation();
+      const now = Date.now();
+      const socketSilent =
+        lastSocketLocationAtRef.current === null || now - lastSocketLocationAtRef.current > 12_000;
+      if (!socketConnected || socketSilent || !partnerRef.current || isGpsStale) {
+        void refreshLocation();
+      }
     }, interval);
     return () => {
       clearInterval(timer);
       pollAbortRef.current?.abort();
     };
-  }, [trackingActive, refreshLocation, pollIntervalMs]);
+  }, [trackingActive, socketConnected, isGpsStale, refreshLocation, pollIntervalMs]);
 
   // Re-evaluate the route on a 7-second timer (updates ETA and route while moving or stationary).
   useEffect(() => {
@@ -637,15 +773,22 @@ export function useLiveTracking({
 
   // ───────────────────────── derived, display-only values ─────────────────────────
 
-  // EatClub-style trip progress: trim ONLY the displayed blue road line as the real GPS moves.
-  // Keep the full provider route for ETA/rerouting calculations; the worker marker stays on actual GPS.
+  // Keep the complete provider route for ETA/off-route analysis. Only the drawn blue line is trimmed as
+  // fresh accepted worker GPS moves along the road. The sticky segment index stops a looped or
+  // self-crossing road from snapping the worker onto a later stretch.
   const routeCoordinates = useMemo<LatLngCoordinate[]>(() => {
     if (!trackingActive || !route) return [];
     if (!partnerPos || isGpsStale) return route.polylineCoordinates;
-    return remainingRoadPolyline(
+    const sliced = sliceRemainingRoute(
       route.polylineCoordinates,
       { latitude: partnerPos.lat, longitude: partnerPos.lng },
+      lastSegmentIndexRef.current,
+      ROUTE_POLICY.OFF_ROUTE_METERS,
     );
+    if (sliced.progress) {
+      lastSegmentIndexRef.current = sliced.progress.segmentIndex;
+    }
+    return sliced.remainingPolyline;
   }, [trackingActive, route, partnerPos, isGpsStale]);
 
   const remaining = useMemo(() => {
@@ -654,6 +797,7 @@ export function useLiveTracking({
       { polyline: route.polylineCoordinates, distanceMeters: route.distanceMeters, durationSeconds: route.durationSeconds },
       { latitude: partnerPos.lat, longitude: partnerPos.lng },
       ROUTE_POLICY.OFF_ROUTE_METERS,
+      lastSegmentIndexRef.current,
     );
   }, [trackingActive, route, partnerPos]);
 
@@ -711,14 +855,22 @@ export function useLiveTracking({
   }
 
   // One customer-facing sentence explaining why the road line / ETA may be missing (or null if all is well).
+  const failureNotice =
+    routeFailure && !(route && !routeFailure.fatal && routeFailure.code.startsWith('WORKER_LOCATION'))
+      ? routeFailure.message
+      : null;
   const routeNotice: string | null =
     !trackingActive || status === 'ARRIVED'
       ? null
-      : routeFailure && !(route && !routeFailure.fatal && routeFailure.code.startsWith('WORKER_LOCATION'))
-        ? routeFailure.message
-        : rerouting
-          ? 'Your partner took a different road. Updating the route…'
-          : null;
+      : (failureNotice ??
+        gpsRouteNotice({
+          status,
+          hasPartnerLocation,
+          isGpsStale,
+          phase: serverSnapshot?.phase,
+          deviceGpsState: serverSnapshot?.deviceGpsState,
+        }) ??
+        (rerouting ? 'Your partner took a different road. Updating the route…' : null));
 
   return {
     partnerPos,

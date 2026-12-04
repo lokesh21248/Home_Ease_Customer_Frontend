@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LayoutGrid, Calendar, Heart, User } from 'lucide-react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { useLanguage } from '../../i18n';
 
 export type TabKey = 'index' | 'categories' | 'bookings' | 'wishlist' | 'profile';
 
@@ -28,6 +29,7 @@ export function BottomNavigation({
   state,
   navigation,
 }: BottomNavigationProps) {
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   // Safe bottom padding: on devices with a physical or software bottom gesture/3-button bar
   const bottomInset = Math.max(insets.bottom, Platform.OS === 'android' ? 8 : 4);
@@ -40,7 +42,7 @@ export function BottomNavigation({
   const NAV_ITEMS: NavItemConfig[] = [
     {
       key: 'index',
-      label: 'Home',
+      label: t('tabHome'),
       route: '/(tabs)',
       icon: (color) => (
         <Ionicons
@@ -52,25 +54,25 @@ export function BottomNavigation({
     },
     {
       key: 'categories',
-      label: 'Services',
+      label: t('tabServices'),
       route: '/(tabs)/categories',
       icon: (color) => <LayoutGrid size={24} color={color} strokeWidth={currentTab === 'categories' ? 2.4 : 1.9} />,
     },
     {
       key: 'bookings',
-      label: 'Bookings',
+      label: t('tabBookings'),
       route: '/(tabs)/bookings',
       icon: (color) => <Calendar size={24} color={color} strokeWidth={currentTab === 'bookings' ? 2.4 : 1.9} />,
     },
     {
       key: 'wishlist',
-      label: 'Wishlist',
+      label: t('tabWishlist'),
       route: '/(tabs)/wishlist',
       icon: (color) => <Heart size={24} color={color} strokeWidth={currentTab === 'wishlist' ? 2.4 : 1.9} />,
     },
     {
       key: 'profile',
-      label: 'Profile',
+      label: t('tabProfile'),
       route: '/(tabs)/profile',
       icon: (color) => <User size={24} color={color} strokeWidth={currentTab === 'profile' ? 2.4 : 1.9} />,
     },
@@ -99,7 +101,7 @@ export function BottomNavigation({
       <View style={styles.navRow}>
         {NAV_ITEMS.map((item) => {
           const isActive = currentTab === item.key;
-          const color = isActive ? '#0052FF' : '#64748B';
+          const color = isActive ? '#155EEF' : '#64748B';
 
           return (
             <Pressable
@@ -182,7 +184,7 @@ const styles = StyleSheet.create({
   },
   labelActive: {
     fontWeight: '700',
-    color: '#0052FF',
+    color: '#155EEF',
   },
   labelInactive: {
     fontWeight: '500',
@@ -192,7 +194,7 @@ const styles = StyleSheet.create({
     width: 24,
     height: 2.5,
     borderRadius: 1.5,
-    backgroundColor: '#0052FF',
+    backgroundColor: '#155EEF',
     marginTop: 2,
   },
 });

@@ -104,6 +104,35 @@ export interface RouteFailure {
   /** Needs a long delay between attempts (config / geography problems). */
   slowRetry: boolean;
   retryAfterSeconds?: number;
+  /** HTTP status of the failed request, for diagnostics. */
+  status?: number;
+}
+
+/**
+ * The sentence shown when the road line is missing or out of date because of the partner's GPS. No route is
+ * requested before a real partner position exists, so without this the map would show no line and no reason.
+ */
+export function gpsRouteNotice(input: {
+  status?: string;
+  hasPartnerLocation: boolean;
+  isGpsStale: boolean;
+  /** Server tracking phase and the partner's reported device state, when known. */
+  phase?: string;
+  deviceGpsState?: string;
+}): string | null {
+  if (input.hasPartnerLocation && !input.isGpsStale) return null;
+  if (input.phase === 'GPS_PERMISSION_DENIED') {
+    return "Your partner's location sharing is turned off, so the route can't update.";
+  }
+  if (input.phase === 'LOCATION_UNAVAILABLE' && input.deviceGpsState === 'GPS_DISABLED') {
+    return "Your partner's GPS is switched off, so the route can't update.";
+  }
+  if (input.hasPartnerLocation) {
+    return "Your partner's location updates have paused. The route shown may be out of date.";
+  }
+  return input.status === 'ON_THE_WAY'
+    ? "Waiting for your partner's live location. The road route appears once it arrives."
+    : "Your partner hasn't started the trip yet. The road route appears once they do.";
 }
 
 const FATAL_CODES = new Set([
@@ -117,8 +146,8 @@ const FATAL_CODES = new Set([
 const SLOW_CODES = new Set(['ROUTING_NOT_CONFIGURED', 'NO_ROUTE_FOUND']);
 
 const MESSAGES: Record<string, string> = {
-  JWT_REQUIRED: "Your session can't access this booking's route. Please sign in again.",
-  NOT_BOOKING_PARTICIPANT: "Your session can't access this booking's route. Please sign in again.",
+  JWT_REQUIRED: "This booking's route can't be loaded from this phone.",
+  NOT_BOOKING_PARTICIPANT: "This booking's route can't be loaded from this phone.",
   BOOKING_NOT_FOUND: 'This booking could not be found.',
   TRACKING_NOT_ACTIVE: 'Live route is only shown while your partner is on the way.',
   WORKER_NOT_ASSIGNED: 'A partner has not been assigned yet.',
@@ -156,5 +185,6 @@ export function classifyRouteFailure(input: {
     fatal,
     slowRetry,
     retryAfterSeconds: input.retryAfterSeconds,
+    status: input.status,
   };
 }

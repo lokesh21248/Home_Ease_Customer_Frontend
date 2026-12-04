@@ -1,6 +1,6 @@
 /**
  * Centralized API layer for HomeEase Customer App.
- * Base URL: http://3.107.161.126:8080/api/v1
+ * Base URL: https://3-108-55-219.sslip.io/api/v1
  *
  * Handles:
  *  - Auth token injection
@@ -10,6 +10,9 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CUSTOMER_AUTH_ENABLED } from '../config/features';
+import { getGuestAccess, listGuestAccess, saveGuestAccess } from '../services/guestAccess';
+import { bookingIdFromPath } from '../services/guestAccessRules';
 
 export const BASE_URL =
   process.env.EXPO_PUBLIC_API_URL || 'https://3-108-55-219.sslip.io/api/v1';
@@ -89,16 +92,22 @@ export interface Banner {
   isActive: boolean;
 }
 
+export type PricingType = 'FIXED' | 'STARTING_FROM' | 'HOURLY';
+
 export interface ExploreServiceItem {
   id: string;
   name: string;
   slug?: string;
   description?: string;
+  shortDescription?: string;
   categoryId?: string;
+  canonicalServiceId?: string;
   categoryName?: string;
   imageUrl: string;
   price: number;
   originalPrice?: number | null;
+  estimatedMinutes?: number;
+  pricingType?: PricingType;
   rating?: number;
   reviewCount?: number;
   displayOrder?: number;
@@ -120,14 +129,32 @@ export interface Coupon {
   isActive: boolean;
 }
 
-export interface ServiceCategory {
+export interface BookableService {
   serviceId: string;
   name: string;
+  slug?: string;
+  subtitle?: string;
   description: string;
+  shortDescription?: string;
   imageUrl: string;
+  bannerImageUrl?: string;
+  basePrice?: number;
+  startingPrice?: number;
+  estimatedMinutes?: number;
+  pricingType?: PricingType;
+  rating?: number;
+  totalReviews?: number;
   isActive: boolean;
+  isFeatured?: boolean;
+  displayOrder?: number;
+  bookingTypes?: ('INSTANT' | 'SCHEDULED')[] | string[];
+  defaultSubServiceId?: string;
+  createdAt?: string;
+  updatedAt?: string;
   subServices?: SubService[];
 }
+
+export type ServiceCategory = BookableService;
 
 export interface Addon {
   addonId: string;
@@ -207,7 +234,10 @@ export function generateUUID(): string {
 
 export interface BookingRequest {
   serviceId: string;
-  subServices: { subServiceId: string; quantity: number }[];
+  quantity?: number;
+  durationId?: string;
+  packageId?: string;
+  subServices?: { subServiceId: string; quantity: number }[];
   addons?: { addonId: string; quantity: number }[];
   couponCode?: string;
   bookingType?: 'INSTANT' | 'SCHEDULED';
@@ -331,7 +361,7 @@ export const DEMO_USER_ID = '';
 export const DEMO_JWT_TOKEN = '';
 
 export async function fetchLiveBackendToken(): Promise<string> {
-  throw new ApiError('A valid customer session is required. Please sign in to track your booking.', 401);
+  throw new ApiError('This booking is not available on this phone.', 401);
 }
 
 function decodeBase64(input: string): string {
@@ -366,10 +396,30 @@ export function isJwtTokenExpired(token: string | null | undefined): boolean {
   }
 }
 
-export async function getAuthHeaders(requiresAuth = true): Promise<Record<string, string>> {
+/**
+ * Headers for an API call. Without customer sign-in, a call about one booking carries that booking's own credential.
+ */
+export async function getAuthHeaders(
+  requiresAuth = true,
+  bookingId?: string | null,
+): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
+
+  if (requiresAuth && !CUSTOMER_AUTH_ENABLED) {
+    const access = bookingId ? await getGuestAccess(bookingId) : null;
+    if (!access) {
+      throw new ApiError(
+        bookingId
+          ? 'This booking is not available on this phone.'
+          : 'This feature is not available without a customer account.',
+        401,
+      );
+    }
+    headers.Authorization = `Bearer ${access.token}`;
+    return headers;
+  }
 
   if (requiresAuth) {
     let [token, userId] = await Promise.all([
@@ -410,12 +460,38 @@ async function fetchWithTimeout(
   }
 }
 
+/**
+ * Creates a booking. Without customer sign-in the server answers with the booking and a credential for it, which is
+ * stored before the booking is handed back so tracking works immediately.
+ */
+async function submitBooking(
+  signedInPath: string,
+  payload: Record<string, unknown>,
+  idempotencyKey: string,
+): Promise<Booking> {
+  const options = { method: 'POST', body: JSON.stringify(payload), timeoutMs: 60000, idempotencyKey } as any;
+  if (CUSTOMER_AUTH_ENABLED) {
+    return request<Booking>(signedInPath, options);
+  }
+  const answer = await request<{ booking: Booking; accessToken: string; accessTokenExpiresAt: string }>(
+    '/guest/bookings',
+    options,
+    false,
+  );
+  await saveGuestAccess({
+    bookingId: answer.booking.bookingId,
+    token: answer.accessToken,
+    expiresAt: answer.accessTokenExpiresAt,
+  });
+  return answer.booking;
+}
+
 async function request<T>(
   endpoint: string,
   options: RequestInit & { silent?: boolean; timeoutMs?: number; idempotencyKey?: string } = {},
   requiresAuth = true,
 ): Promise<T> {
-  const headers = await getAuthHeaders(requiresAuth);
+  const headers = await getAuthHeaders(requiresAuth, bookingIdFromPath(endpoint));
   const url = `${BASE_URL}${endpoint}`;
   const isSilent = Boolean((options as any)?.silent);
   const timeoutMs =
@@ -531,7 +607,7 @@ export async function apiRequest<T>(
   const validToken = token || undefined;
   const authHeaders = validToken
     ? { Authorization: `Bearer ${validToken}` }
-    : await getAuthHeaders(true);
+    : await getAuthHeaders(true, bookingIdFromPath(normalizedPath));
 
   const response = await fetch(fullUrl, {
     ...options,
@@ -824,16 +900,84 @@ export const catalogApi = {
     return Array.isArray(res) ? res : [];
   },
 
-  getCategories: async (): Promise<ServiceCategory[]> => {
-    try {
-      return await request('/services', {}, false);
-    } catch {
-      return await request('/categories', {}, false);
-    }
+  getCategories: async (): Promise<BookableService[]> => {
+    const res = await request('/services', {}, false);
+    return Array.isArray(res) ? res : [];
   },
 
   getSubServices: (serviceId: string): Promise<SubService[]> =>
     request(`/services/${serviceId}/sub-services`, {}, false),
+};
+
+export interface ResolvedServiceResponse {
+  serviceId: string;
+  name: string;
+  slug: string;
+  defaultSubServiceId: string;
+  basePrice: number;
+  estimatedMinutes: number;
+  pricingType: PricingType;
+  bookingTypes: string[];
+  isActive: boolean;
+  imageUrl?: string;
+}
+
+export interface ServiceQuoteRequest {
+  quantity?: number;
+  durationId?: string;
+  packageId?: string;
+  subServiceId?: string;
+  addons?: { addonId: string; quantity?: number }[];
+  couponCode?: string;
+}
+
+export interface ServiceQuoteResponse {
+  serviceId: string;
+  defaultSubServiceId: string;
+  quantity: number;
+  unitPrice: number;
+  baseSubtotal: number;
+  addonTotal: number;
+  discountAmount: number;
+  platformFee: number;
+  taxAmount: number;
+  totalPayable: number;
+  estimatedMinutes: number;
+  couponApplied?: boolean;
+  couponCode?: string | null;
+  couponMessage?: string | null;
+}
+
+// ─── Services-Only Catalog API ────────────────────────────────────────────────
+export const servicesApi = {
+  getServices: async (): Promise<BookableService[]> => {
+    const res = await request('/services', {}, false);
+    return Array.isArray(res) ? res : [];
+  },
+
+  getFeaturedServices: async (): Promise<BookableService[]> => {
+    const res = await request('/services/featured', {}, false);
+    return Array.isArray(res) ? res : [];
+  },
+
+  getServiceBySlug: (slug: string): Promise<BookableService> =>
+    request(`/services/by-slug/${encodeURIComponent(slug)}`, {}, false),
+
+  getServiceDetail: (serviceId: string): Promise<DynamicServiceDetail> =>
+    request(`/services/${encodeURIComponent(serviceId)}`, {}, false),
+
+  resolveService: (serviceId: string): Promise<ResolvedServiceResponse> =>
+    request(`/services/${encodeURIComponent(serviceId)}/resolve`, {}, false),
+
+  quoteService: (serviceId: string, payload?: ServiceQuoteRequest): Promise<ServiceQuoteResponse> =>
+    request<ServiceQuoteResponse>(
+      `/services/${encodeURIComponent(serviceId)}/quote`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      },
+      false
+    ),
 };
 
 // ─── Booking APIs ─────────────────────────────────────────────────────────────
@@ -867,61 +1011,17 @@ export const bookingApi = {
     }
   },
 
-  getAvailableSlots: async (date: string, serviceId?: string, subServiceId?: string): Promise<AvailableSlot[]> => {
+  getAvailableSlots: async (
+    date: string,
+    serviceId?: string,
+    subServiceId?: string,
+    pincode?: string
+  ): Promise<AvailableSlot[]> => {
     const params = new URLSearchParams({ date });
     if (serviceId) params.append('serviceId', serviceId);
     if (subServiceId) params.append('subServiceId', subServiceId);
-    try {
-      return await request(`/bookings/available-slots?${params.toString()}`, { silent: true } as any, false);
-    } catch {
-      // Fallback: Query standard /bookings/time-slots endpoint supported by backend
-      try {
-        const timeSlots = await bookingApi.getTimeSlots(date);
-        return timeSlots.map((ts) => {
-          const parts = ts.time.split(' - ');
-          const isMorning = ts.time.includes('AM');
-          const isAfternoon =
-            ts.time.includes('PM') &&
-            (ts.time.startsWith('12') || ts.time.startsWith('02') || ts.time.startsWith('03'));
-          const period: 'MORNING' | 'AFTERNOON' | 'EVENING' = isMorning
-            ? 'MORNING'
-            : isAfternoon
-              ? 'AFTERNOON'
-              : 'EVENING';
-          return {
-            time: ts.time,
-            startTime: parts[0] || ts.time,
-            endTime: parts[1] || ts.time,
-            available: ts.available,
-            period,
-            availableWorkersCount: 3,
-          };
-        });
-      } catch {
-        const defaultTimes = [
-          { time: '09:00 AM - 10:00 AM', period: 'MORNING' as const },
-          { time: '10:00 AM - 11:00 AM', period: 'MORNING' as const },
-          { time: '11:00 AM - 12:00 PM', period: 'MORNING' as const },
-          { time: '12:00 PM - 01:00 PM', period: 'AFTERNOON' as const },
-          { time: '02:00 PM - 03:00 PM', period: 'AFTERNOON' as const },
-          { time: '03:00 PM - 04:00 PM', period: 'AFTERNOON' as const },
-          { time: '04:00 PM - 05:00 PM', period: 'EVENING' as const },
-          { time: '05:00 PM - 06:00 PM', period: 'EVENING' as const },
-          { time: '06:00 PM - 07:00 PM', period: 'EVENING' as const },
-        ];
-        return defaultTimes.map((t) => {
-          const [start, end] = t.time.split(' - ');
-          return {
-            time: t.time,
-            startTime: start,
-            endTime: end,
-            available: true,
-            period: t.period,
-            availableWorkersCount: 2,
-          };
-        });
-      }
-    }
+    if (pincode) params.append('pincode', pincode);
+    return await request(`/bookings/available-slots?${params.toString()}`, { silent: true } as any, false);
   },
 
   getNearbyWorkers: async (
@@ -959,44 +1059,46 @@ export const bookingApi = {
       throw new ApiError(400, 'Location Not Serviceable: A valid 6-digit PIN code is required to place a booking.');
     }
     const paymentMethod = data.paymentMethod === 'WALLET' ? 'UPI' : (data.paymentMethod || 'COD');
-    const userLat = Number(data.userLat) || 17.4485;
-    const userLng = Number(data.userLng) || 78.3748;
-
-    let serviceId = data.serviceId;
-    if (!UUID_REGEX.test(serviceId)) {
-      const fallbackMap: Record<string, string> = {
-        electrician: '6e2e370b-7d5e-46d2-944b-afe7c15db6d5',
-        cleaning: 'be8bb640-cc11-4243-ab4a-5cbdf34a0937',
-        massage: '6beaaf16-cb8b-4107-9f8b-617b23c0bd21',
-        ac: '9b7f941c-ee83-4ffe-bd1d-2dacba5d4760',
-      };
-      serviceId = fallbackMap[(serviceId || '').toLowerCase()] || '6e2e370b-7d5e-46d2-944b-afe7c15db6d5';
+    const userLat = Number(data.userLat);
+    const userLng = Number(data.userLng);
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLng)) {
+      throw new ApiError(400, 'Please select a valid service address with GPS coordinates before booking.');
     }
 
-    let subServices =
-      Array.isArray(data.subServices)
-        ? data.subServices
+    const serviceId = (data.serviceId || '').trim();
+    if (!UUID_REGEX.test(serviceId)) {
+      throw new ApiError(400, 'Selected service category is invalid. Please reselect from the home screen.');
+    }
+
+    const subServices = Array.isArray(data.subServices)
+      ? data.subServices
           .filter((s) => s && s.subServiceId && UUID_REGEX.test(s.subServiceId))
           .map((s) => ({
             subServiceId: s.subServiceId,
             quantity: Math.max(1, Number(s.quantity) || 1),
           }))
-        : [];
-    if (subServices.length === 0) {
-      subServices = [{ subServiceId: '3c391970-28ee-4f28-a566-5c3b48763525', quantity: 1 }];
-    }
+      : [];
 
     const idempotencyKey = data.idempotencyKey || generateUUID();
     const scheduledPayload: any = {
       serviceId,
+      quantity: Math.max(1, Number(data.quantity) || subServices[0]?.quantity || 1),
       userLat,
       userLng,
       paymentMethod,
       pincode: cleanedPin,
-      subServices,
       scheduledDate: data.scheduledDate,
       timeSlot: data.timeSlot,
     };
+    if (subServices.length > 0) {
+      scheduledPayload.subServices = subServices;
+    }
+    if (data.durationId && UUID_REGEX.test(data.durationId)) {
+      scheduledPayload.durationId = data.durationId;
+    }
+    if (data.packageId && UUID_REGEX.test(data.packageId)) {
+      scheduledPayload.packageId = data.packageId;
+    }
 
     if (data.addressId && UUID_REGEX.test(data.addressId)) {
       scheduledPayload.addressId = data.addressId;
@@ -1039,12 +1141,7 @@ export const bookingApi = {
       if (data.recipientAddress) scheduledPayload.recipientAddress = data.recipientAddress;
     }
 
-    return request('/bookings/scheduled', {
-      method: 'POST',
-      body: JSON.stringify(scheduledPayload),
-      timeoutMs: 60000,
-      idempotencyKey,
-    } as any);
+    return submitBooking('/bookings/scheduled', { ...scheduledPayload, bookingType: 'SCHEDULED' }, idempotencyKey);
   },
 
   getBookingStatus: async (bookingId: string): Promise<any> => {
@@ -1149,46 +1246,48 @@ export const bookingApi = {
     }
     const paymentMethod = data.paymentMethod === 'WALLET' ? 'UPI' : (data.paymentMethod || 'COD');
     const scheduledAt = data.scheduledAt || new Date().toISOString();
-    const userLat = Number(data.userLat) || 17.4485;
-    const userLng = Number(data.userLng) || 78.3748;
-
-    let serviceId = data.serviceId;
-    if (!UUID_REGEX.test(serviceId)) {
-      const fallbackMap: Record<string, string> = {
-        electrician: '6e2e370b-7d5e-46d2-944b-afe7c15db6d5',
-        cleaning: 'be8bb640-cc11-4243-ab4a-5cbdf34a0937',
-        massage: '6beaaf16-cb8b-4107-9f8b-617b23c0bd21',
-        ac: '9b7f941c-ee83-4ffe-bd1d-2dacba5d4760',
-      };
-      serviceId = fallbackMap[(serviceId || '').toLowerCase()] || '6e2e370b-7d5e-46d2-944b-afe7c15db6d5';
+    const userLat = Number(data.userLat);
+    const userLng = Number(data.userLng);
+    if (!Number.isFinite(userLat) || !Number.isFinite(userLng)) {
+      throw new ApiError(400, 'Please select a valid service address with GPS coordinates before booking.');
     }
 
-    // Ensure subServices is a valid non-empty array with positive integer quantities
-    let subServices =
-      Array.isArray(data.subServices)
-        ? data.subServices
+    const serviceId = (data.serviceId || '').trim();
+    if (!UUID_REGEX.test(serviceId)) {
+      throw new ApiError(400, 'Selected service category is invalid. Please reselect from the home screen.');
+    }
+
+    // Optional explicit subServices; backend deterministically resolves defaultSubServiceId for Services-Only bookings
+    const subServices = Array.isArray(data.subServices)
+      ? data.subServices
           .filter((s) => s && s.subServiceId && UUID_REGEX.test(s.subServiceId))
           .map((s) => ({
             subServiceId: s.subServiceId,
             quantity: Math.max(1, Number(s.quantity) || 1),
           }))
-        : [];
-    if (subServices.length === 0) {
-      subServices = [{ subServiceId: '3c391970-28ee-4f28-a566-5c3b48763525', quantity: 1 }];
-    }
+      : [];
 
     const idempotencyKey = data.idempotencyKey || generateUUID();
 
     const cleanedPayload: any = {
       serviceId,
+      quantity: Math.max(1, Number(data.quantity) || subServices[0]?.quantity || 1),
       userLat,
       userLng,
       paymentMethod,
       scheduledAt,
       pincode: cleanedPin,
-      subServices,
       bookingType: data.bookingType || 'INSTANT',
     };
+    if (subServices.length > 0) {
+      cleanedPayload.subServices = subServices;
+    }
+    if (data.durationId && UUID_REGEX.test(data.durationId)) {
+      cleanedPayload.durationId = data.durationId;
+    }
+    if (data.packageId && UUID_REGEX.test(data.packageId)) {
+      cleanedPayload.packageId = data.packageId;
+    }
 
     if (data.addressId && UUID_REGEX.test(data.addressId)) {
       cleanedPayload.addressId = data.addressId;
@@ -1236,15 +1335,24 @@ export const bookingApi = {
       if (data.recipientAddress) cleanedPayload.recipientAddress = data.recipientAddress;
     }
 
-    return request('/bookings', {
-      method: 'POST',
-      body: JSON.stringify(cleanedPayload),
-      timeoutMs: 60000,
-      idempotencyKey,
-    } as any);
+    return submitBooking('/bookings', cleanedPayload, idempotencyKey);
   },
 
   getMyBookings: async (): Promise<Booking[]> => {
+    if (!CUSTOMER_AUTH_ENABLED) {
+      // The bookings made on this phone, each read with its own credential.
+      const results = await Promise.allSettled(
+        (await listGuestAccess()).map((a) => bookingApi.getBookingById(a.bookingId)),
+      );
+      const bookings = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      const failure = results.find((r) => r.status === 'rejected');
+      // Do not present an outage as "you have no bookings".
+      if (bookings.length === 0 && failure && failure.status === 'rejected') {
+        const status = (failure.reason as ApiError)?.status;
+        if (status !== 401 && status !== 403 && status !== 404) throw failure.reason;
+      }
+      return bookings;
+    }
     try {
       return await request('/bookings/my-bookings', { silent: true } as any);
     } catch (err: any) {
@@ -1290,11 +1398,11 @@ export const bookingApi = {
         `/bookings/${bookingId}/retry-matching`,
         {
           method: 'POST',
-          body: JSON.stringify({
-            bookingId,
-            userLat: userLat ?? 17.4485,
-            userLng: userLng ?? 78.3748,
-          }),
+          body: JSON.stringify(
+            userLat != null && userLng != null
+              ? { bookingId, userLat, userLng }
+              : { bookingId },
+          ),
         }
       );
     } catch {
@@ -1306,27 +1414,6 @@ export const bookingApi = {
         }
       );
     }
-  },
-
-  acceptBookingAsWorker: async (
-    bookingId: string,
-    workerUserId: string,
-  ): Promise<Booking> => {
-    const res = await fetchWithTimeout(
-      `${BASE_URL}/workers/bookings/${bookingId}/accept`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${workerUserId}`,
-          'X-User-Id': workerUserId,
-        },
-      },
-    );
-    if (!res.ok) {
-      throw new ApiError(res.status, `Worker acceptance failed (HTTP ${res.status})`);
-    }
-    return res.json();
   },
 };
 
@@ -1394,6 +1481,10 @@ export interface TrackingLocationResponse {
   bearing?: number;
   speed?: number;
   accuracy?: number;
+  sequenceNumber?: number;
+  serverTimestamp?: number | string;
+  responseServerTimeMs?: number;
+  ageSeconds?: number;
   status?: string;
   trackingActive?: boolean;
   updatedAt?: string;
@@ -1479,7 +1570,7 @@ export const trackingApi = {
     bookingId: string,
     signal?: AbortSignal,
   ): Promise<TrackingLocationResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const res = await fetchWithTimeout(
       `${TRACKING_BASE_URL}/tracking/latest/${encodeURIComponent(bookingId)}`,
       { headers, signal },
@@ -1487,12 +1578,18 @@ export const trackingApi = {
     if (!res.ok) {
       throw new ApiError(res.status, `Unable to load tracking location (HTTP ${res.status})`);
     }
-    return res.json();
+    const data = await res.json();
+    const dateHdr = res.headers?.get?.('date');
+    const responseServerTimeMs = dateHdr ? Date.parse(dateHdr) : NaN;
+    if (Number.isFinite(responseServerTimeMs) && data && typeof data === 'object' && !Array.isArray(data)) {
+      return { ...(data as TrackingLocationResponse), responseServerTimeMs };
+    }
+    return data;
   },
 
   /**
    * Fetches distance & estimated time of arrival based on customer coordinates
-   * GET http://3.107.161.126:8082/api/v1/tracking/distance?bookingId={id}&customerLat={lat}&customerLng={lng}
+   * GET /api/v1/tracking/distance?bookingId={id}&customerLat={lat}&customerLng={lng}
    */
   getDistanceAndEta: async (
     bookingId: string,
@@ -1550,7 +1647,7 @@ export const trackingApi = {
    */
   getTrackingSnapshot: async (bookingId: string, signal?: AbortSignal): Promise<TrackingSnapshot | null> => {
     try {
-      const headers = await getAuthHeaders();
+      const headers = await getAuthHeaders(true, bookingId);
       const res = await fetchWithTimeout(
         // Core-owned endpoint via the non-v1 alias: today's production nginx sends /api/v1/tracking/{id} to the
         // tracking service (404) but /api/... to the core; the updated nginx config routes both to the core.
@@ -1579,7 +1676,7 @@ export const trackingApi = {
     reason: BookingRouteReason,
     signal?: AbortSignal,
   ): Promise<BookingRouteResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const res = await fetchWithTimeout(
       `${TRACKING_BASE_URL}/tracking/${encodeURIComponent(bookingId)}/route?reason=${reason}`,
       { headers, signal },
@@ -1692,8 +1789,8 @@ export interface GeoReversePlace {
 
 export const geoApi = {
   /**
-   * Address search / autocomplete via backend (LocationIQ)
-   * GET http://3.107.161.126:8080/api/v1/geo/search?q={query}&limit={limit}
+   * Address search / autocomplete via backend GeoController
+   * GET /api/v1/geo/search?q={query}&limit={limit}
    */
   search: async (query: string, limit = 5): Promise<GeoSearchPlace[]> => {
     try {
@@ -1707,8 +1804,29 @@ export const geoApi = {
   },
 
   /**
-   * Reverse geocode coordinates via backend (LocationIQ)
-   * GET http://3.107.161.126:8080/api/v1/geo/reverse?lat={lat}&lng={lng}
+   * Resolve the map position of one autocomplete result.
+   * GET /api/v1/geo/place-detail?placeId={placeId}
+   * Autocomplete results deliberately carry no coordinates; this is called once per user selection.
+   * Returns null (never a guessed position) when the backend cannot resolve the place.
+   */
+  placeDetail: async (placeId: string): Promise<{ lat: number; lon: number; displayName?: string } | null> => {
+    try {
+      const res = await fetch(`${BASE_URL}/geo/place-detail?placeId=${encodeURIComponent(placeId)}`);
+      if (!res.ok) return null;
+      const body = await res.json();
+      const lat = Number(body?.lat);
+      const lon = Number(body?.lon);
+      if (body?.found === false || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+      return { lat, lon, displayName: typeof body?.displayName === 'string' ? body.displayName : undefined };
+    } catch (e: any) {
+      console.log('[Geo API] Place detail request notice:', e?.message || e);
+      return null;
+    }
+  },
+
+  /**
+   * Reverse geocode coordinates via backend GeoController
+   * GET /api/v1/geo/reverse?lat={lat}&lng={lng}
    */
   reverseGeocode: async (lat: number, lng: number): Promise<GeoReversePlace | null> => {
     try {
@@ -1825,12 +1943,24 @@ export interface ServiceAvailabilityInfo {
 export interface DynamicServiceDetail {
   serviceId: string;
   serviceName: string;
+  name?: string;
+  slug?: string;
   subtitle?: string;
+  shortDescription?: string;
   description: string;
   bannerImage: string;
+  bannerImageUrl?: string;
+  imageUrl?: string;
   rating: number;
   totalReviews: number;
   startingPrice: number;
+  basePrice?: number;
+  estimatedMinutes?: number;
+  pricingType?: PricingType;
+  isActive?: boolean;
+  isFeatured?: boolean;
+  displayOrder?: number;
+  defaultSubServiceId?: string;
   bookingTypes: string[];
   cancellationPolicy: string;
   serviceAvailability: ServiceAvailabilityInfo;
@@ -1840,6 +1970,7 @@ export interface DynamicServiceDetail {
   howItWorks: ServiceHowItWorksItem[];
   instructions: ServiceInstructionItem[];
   galleryImages: ServiceImageItem[];
+  addons?: Addon[];
   subServices: SubService[];
 }
 
@@ -1914,8 +2045,14 @@ export const serviceDetailApi = {
    * Fetches complete dynamic service detail (durations, packages, how it works, features)
    */
   getServiceDetail: async (serviceId: string): Promise<DynamicServiceDetail> => {
-    return await request<DynamicServiceDetail>(`/services/${serviceId}`, {}, false);
+    return await request<DynamicServiceDetail>(`/services/${encodeURIComponent(serviceId)}`, {}, false);
   },
+
+  resolveService: (serviceId: string): Promise<ResolvedServiceResponse> =>
+    servicesApi.resolveService(serviceId),
+
+  quoteService: (serviceId: string, payload?: ServiceQuoteRequest): Promise<ServiceQuoteResponse> =>
+    servicesApi.quoteService(serviceId, payload),
 };
 
 export const cartApi = {

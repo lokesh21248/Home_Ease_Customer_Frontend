@@ -21,13 +21,22 @@ import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { bookingApi, userApi, BookingRequest, generateUUID } from '../../src/api/client';
+import {
+  bookingApi,
+  userApi,
+  servicesApi,
+  BookingRequest,
+  ServiceQuoteResponse,
+  generateUUID,
+} from '../../src/api/client';
 import { useCart, PaymentMethod } from '../../src/context/CartContext';
 import { useUserLocation } from '../../src/hooks/useUserLocation';
 import { useWallet } from '../../src/hooks/useWallet';
-import { sendBookingAddressToBackend } from '../../src/services/locationService';
+import { isPlaceholderCoordinate, sendBookingAddressToBackend } from '../../src/services/locationService';
 import { isValidCoordinate } from '../../src/services/coordinates';
 import { useAuth } from '../../src/context/AuthContext';
+import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
+import { BookingProgressBar } from '../../src/components/common/BookingProgressBar';
 import { Colors, Typography, Spacing, BorderRadius } from '../../src/constants/theme';
 import { Users, AlertTriangle } from 'lucide-react-native';
 
@@ -40,12 +49,7 @@ const PAYMENT_METHODS: { id: PaymentMethod; label: string; icon: string }[] = [
 ];
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CATEGORY_DEFAULT_SUB_SERVICE: Record<string, string> = {
-  'be8bb640-cc11-4243-ab4a-5cbdf34a0937': '2f689366-014d-4992-9cdd-68e5cd0a81bd', // Cleaning
-  '9b7f941c-ee83-4ffe-bd1d-2dacba5d4760': '81c19bec-3f12-4eca-a5bb-888271dd614c', // AC
-  '6beaaf16-cb8b-4107-9f8b-617b23c0bd21': 'c34b4032-95ed-4ed5-b5e9-a7f5ab8cd4f7', // Massage
-  '6e2e370b-7d5e-46d2-944b-afe7c15db6d5': '3c391970-28ee-4f28-a566-5c3b48763525', // Electrician
-};
+// Sub-service UUIDs are resolved dynamically from catalog / service detail responses.
 
 function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -97,6 +101,56 @@ export default function SummaryScreen() {
     pincode: string;
     message: string;
   } | null>(null);
+  const [serverQuote, setServerQuote] = useState<ServiceQuoteResponse | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+
+  const primaryServiceId = cart.selectedService?.serviceId || cart.category?.serviceId || '';
+  const primaryCartItem = cart.items[0];
+
+  useEffect(() => {
+    if (!primaryServiceId || !UUID_REGEX.test(primaryServiceId)) {
+      setServerQuote(null);
+      return;
+    }
+    let active = true;
+    setQuoteLoading(true);
+    const addonInputs = cart.items.flatMap((i) =>
+      i.selectedAddons
+        .filter((a) => UUID_REGEX.test(a.addon.addonId))
+        .map((a) => ({ addonId: a.addon.addonId, quantity: Math.max(1, Number(a.quantity) || 1) }))
+    );
+
+    servicesApi
+      .quoteService(primaryServiceId, {
+        quantity: Math.max(1, Number(primaryCartItem?.quantity) || 1),
+        durationId: primaryCartItem?.durationId,
+        packageId: primaryCartItem?.packageId,
+        subServiceId: primaryCartItem?.legacySubServiceId,
+        addons: addonInputs.length > 0 ? addonInputs : undefined,
+        couponCode: cart.coupon?.code || undefined,
+      })
+      .then((res) => {
+        if (active) setServerQuote(res);
+      })
+      .catch(() => {
+        if (active) setServerQuote(null);
+      })
+      .finally(() => {
+        if (active) setQuoteLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    primaryServiceId,
+    primaryCartItem?.quantity,
+    primaryCartItem?.durationId,
+    primaryCartItem?.packageId,
+    primaryCartItem?.legacySubServiceId,
+    cart.items,
+    cart.coupon?.code,
+  ]);
 
   useEffect(() => {
     let isMounted = true;
@@ -248,7 +302,7 @@ export default function SummaryScreen() {
 
     if (authLoading) return;
     if (guest && !isForFriend && (!guestName.trim() || !/^[6-9][0-9]{9}$/.test(guestPhone))) {
-      Alert.alert('Contact details required', 'Enter your name and mobile number. No OTP is required.');
+      Alert.alert('Contact details required', 'Enter your name and 10-digit mobile number.');
       return;
     }
     if (guest && cart.paymentMethod && cart.paymentMethod !== 'COD') {
@@ -257,21 +311,22 @@ export default function SummaryScreen() {
       return;
     }
 
-    if (cart.items.length === 0) {
-      Alert.alert('No Services', 'Please select at least one service to book.');
+    if (cart.items.length === 0 && !cart.selectedService?.serviceId && !cart.category?.serviceId) {
+      Alert.alert('No Service Selected', 'Please select a service before booking.');
       return;
     }
 
-    if (!cart.category?.serviceId) {
-      Alert.alert('Error', 'Service category is missing.');
+    const selectedServiceId = (cart.selectedService?.serviceId || cart.category?.serviceId || '').trim();
+    if (!selectedServiceId) {
+      Alert.alert('Error', 'Selected service is missing.');
       return;
     }
 
     let targetPincode = '';
     let targetAddressLine = '';
-    let targetCity = 'Hyderabad';
-    let userLat = 17.4485;
-    let userLng = 78.3748;
+    let targetCity = '';
+    let userLat = Number.NaN;
+    let userLng = Number.NaN;
 
     if (isForFriend) {
       // 1. Validate friend fields
@@ -309,6 +364,13 @@ export default function SummaryScreen() {
 
       targetPincode = cleanedPin;
       targetAddressLine = recipientAddress.trim();
+      targetCity = cart.selectedAddress?.city || userLoc.address?.city || 'City';
+      const fallbackFriendLat = cart.selectedAddress?.lat ?? userLoc.location?.latitude;
+      const fallbackFriendLng = cart.selectedAddress?.lng ?? userLoc.location?.longitude;
+      if (typeof fallbackFriendLat === 'number' && typeof fallbackFriendLng === 'number' && isValidCoordinate(fallbackFriendLat, fallbackFriendLng)) {
+        userLat = fallbackFriendLat;
+        userLng = fallbackFriendLng;
+      }
     } else {
       // Self booking: address is required
       let address = cart.selectedAddress;
@@ -334,14 +396,14 @@ export default function SummaryScreen() {
               address = addresses.find((a) => a.isDefault) || addresses[0];
               setAddress(address);
             }
-          } catch {}
+          } catch { }
         }
       }
 
-      if (!address || !isValidCoordinate(address.lat, address.lng)) {
+      if (!address || !isValidCoordinate(address.lat, address.lng) || isPlaceholderCoordinate(address.lat, address.lng)) {
         Alert.alert(
           'Choose your service address',
-          'Select the actual doorstep location on the map. HomeEase cannot send a worker to a default city location.',
+          'Search for your street or building, or use your current location. A PIN code alone is not enough: HomeEase cannot send a worker to a general area point.',
           [{ text: 'Choose location', onPress: () => router.push('/location/select') }],
         );
         return;
@@ -386,7 +448,7 @@ export default function SummaryScreen() {
         Alert.alert(
           'Location Not Serviceable',
           serviceCheck.message ||
-            `HomeEase is not currently active in PIN code ${targetPincode}. Bookings outside supported areas are not permitted.`
+          `HomeEase is not currently active in PIN code ${targetPincode}. Bookings outside supported areas are not permitted.`
         );
         return;
       }
@@ -419,32 +481,22 @@ export default function SummaryScreen() {
       }
     }
 
-    let serviceId = cart.category?.serviceId || '';
+    const serviceId = (cart.selectedService?.serviceId || cart.category?.serviceId || '').trim();
     if (!UUID_REGEX.test(serviceId)) {
-      const fallbackMap: Record<string, string> = {
-        electrician: '6e2e370b-7d5e-46d2-944b-afe7c15db6d5',
-        cleaning: 'be8bb640-cc11-4243-ab4a-5cbdf34a0937',
-        massage: '6beaaf16-cb8b-4107-9f8b-617b23c0bd21',
-        ac: '9b7f941c-ee83-4ffe-bd1d-2dacba5d4760',
-      };
-      serviceId = fallbackMap[serviceId.toLowerCase()] || '6e2e370b-7d5e-46d2-944b-afe7c15db6d5';
+      Alert.alert('Invalid Service', 'Selected service is invalid. Please go back and reselect a service.');
+      setBookingLoading(false);
+      isSubmittingRef.current = false;
+      return;
     }
 
-    let subServices = cart.items.map((i) => {
-      let subId = i.subService.subServiceId;
-      if (!UUID_REGEX.test(subId)) {
-        subId = CATEGORY_DEFAULT_SUB_SERVICE[serviceId] || '3c391970-28ee-4f28-a566-5c3b48763525';
-      }
-      return {
-        subServiceId: subId,
+    const explicitSubServices = cart.items
+      .filter((i) => i?.legacySubServiceId && UUID_REGEX.test(i.legacySubServiceId))
+      .map((i) => ({
+        subServiceId: i.legacySubServiceId as string,
         quantity: Math.max(1, Number(i.quantity) || 1),
-      };
-    });
+      }));
 
-    if (subServices.length === 0) {
-      const defaultSub = CATEGORY_DEFAULT_SUB_SERVICE[serviceId] || '3c391970-28ee-4f28-a566-5c3b48763525';
-      subServices = [{ subServiceId: defaultSub, quantity: 1 }];
-    }
+    const firstSelectedItem = cart.items[0];
 
     const addons = cart.items.flatMap((i) =>
       i.selectedAddons
@@ -458,7 +510,9 @@ export default function SummaryScreen() {
     if (!isValidCoordinate(userLat, userLng)) {
       setBookingLoading(false);
       isSubmittingRef.current = false;
-      Alert.alert('Confirm location', 'Choose the exact service address on the map before booking.');
+      Alert.alert('Confirm location', 'Choose the exact service address on the map before booking.', [
+        { text: 'Choose location', onPress: () => router.push('/location/select') },
+      ]);
       return;
     }
     const numericLat = userLat;
@@ -466,7 +520,14 @@ export default function SummaryScreen() {
 
     const payload: BookingRequest = {
       serviceId,
-      subServices,
+      quantity: Math.max(1, Number(firstSelectedItem?.quantity) || 1),
+      ...(firstSelectedItem?.durationId && UUID_REGEX.test(firstSelectedItem.durationId)
+        ? { durationId: firstSelectedItem.durationId }
+        : {}),
+      ...(firstSelectedItem?.packageId && UUID_REGEX.test(firstSelectedItem.packageId)
+        ? { packageId: firstSelectedItem.packageId }
+        : {}),
+      ...(explicitSubServices.length > 0 ? { subServices: explicitSubServices } : {}),
       addons: addons.length > 0 ? addons : undefined,
       ...(cart.coupon && { couponCode: cart.coupon.code }),
       scheduledAt,
@@ -506,7 +567,7 @@ export default function SummaryScreen() {
 
     try {
       // Send confirmed booking address to backend
-      await ensureGuestSession();
+      if (CUSTOMER_AUTH_ENABLED) await ensureGuestSession();
       if (!guest && !isForFriend && cart.selectedAddress) {
         sendBookingAddressToBackend({
           label: cart.selectedAddress.title || 'Delivery Address',
@@ -555,7 +616,11 @@ export default function SummaryScreen() {
           params: {
             bookingId: booking.bookingId,
             scheduledAt: booking.scheduledAt,
-            serviceName: booking.serviceName || cart.category.name,
+            serviceName:
+              booking.serviceName ||
+              cart.selectedService?.name ||
+              cart.category?.name ||
+              'Home Service',
           },
         });
       } else {
@@ -591,8 +656,12 @@ export default function SummaryScreen() {
           ]
         );
       } else {
-        // Regenerate idempotency key on failure so next attempt has a fresh key
-        idempotencyKeyRef.current = generateUUID();
+        // A new key only when the server definitely rejected the request. After a network drop or server error the
+        // booking may already exist, so the retry must reuse the key or it creates a duplicate booking.
+        const status = Number(e?.status);
+        if (status >= 400 && status < 500 && status !== 409) {
+          idempotencyKeyRef.current = generateUUID();
+        }
         Alert.alert('Booking Failed', e?.message || 'Something went wrong while placing your booking.');
       }
     } finally {
@@ -610,9 +679,10 @@ export default function SummaryScreen() {
           <Pressable style={styles.backBtn} onPress={() => router.back()}>
             <Text style={styles.backIcon}>←</Text>
           </Pressable>
-          <Text style={styles.headerTitle}>Booking Summary</Text>
+          <Text style={styles.headerTitle}>Booking Confirmation</Text>
           <View style={{ width: 40 }} />
         </View>
+        <BookingProgressBar currentStep={cart.selectedAddress || isForFriend ? 4 : 3} />
       </View>
 
       <ScrollView
@@ -621,25 +691,44 @@ export default function SummaryScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Services */}
-        <SectionCard title="📦 Selected Services">
-          {cart.items.map((item) => (
-            <View key={item.subService.subServiceId} style={styles.serviceRow}>
-              <View style={styles.serviceRowLeft}>
-                <Text style={styles.serviceRowName}>{item.subService.name}</Text>
-                {item.selectedAddons.length > 0 && (
-                  <Text style={styles.serviceRowAddons}>
-                    +{item.selectedAddons.map((a) => a.addon.name).join(', ')}
+        <SectionCard title="Selected Service">
+          {cart.items.length > 0 ? (
+            cart.items.map((item) => (
+              <View key={`${item.serviceId}-${item.legacySubServiceId || 'default'}`} style={styles.serviceRow}>
+                <View style={styles.serviceRowLeft}>
+                  <Text style={styles.serviceRowName}>
+                    {item.serviceName}
+                    {item.quantity > 1 ? ` × ${item.quantity}` : ''}
                   </Text>
-                )}
+                  {item.durationLabel || item.packageName ? (
+                    <Text style={styles.serviceRowAddons}>
+                      {[item.packageName, item.durationLabel].filter(Boolean).join(' • ')}
+                    </Text>
+                  ) : null}
+                  {item.selectedAddons.length > 0 && (
+                    <Text style={styles.serviceRowAddons}>
+                      +{item.selectedAddons.map((a) => a.addon.name).join(', ')}
+                    </Text>
+                  )}
+                </View>
+                <Text style={styles.serviceRowPrice}>
+                  ₹{(
+                    item.unitPrice * item.quantity +
+                    item.selectedAddons.reduce((s, a) => s + a.addon.price * a.quantity, 0)
+                  ).toLocaleString('en-IN')}
+                </Text>
+              </View>
+            ))
+          ) : cart.selectedService ? (
+            <View style={styles.serviceRow}>
+              <View style={styles.serviceRowLeft}>
+                <Text style={styles.serviceRowName}>{cart.selectedService.name}</Text>
               </View>
               <Text style={styles.serviceRowPrice}>
-                ₹{(
-                  item.subService.basePrice * item.quantity +
-                  item.selectedAddons.reduce((s, a) => s + a.addon.price * a.quantity, 0)
-                ).toLocaleString('en-IN')}
+                ₹{Number(cart.selectedService.basePrice ?? cart.selectedService.startingPrice ?? 0).toLocaleString('en-IN')}
               </Text>
             </View>
-          ))}
+          ) : null}
         </SectionCard>
 
         {/* Appointment Mode */}
@@ -669,7 +758,8 @@ export default function SummaryScreen() {
           )}
         </SectionCard>
 
-        {/* Friend / Third-Party Booking Card */}
+        {/* Friend / Third-Party Booking Card: guests give one contact name, number and address below */}
+        {!guest && (
         <View style={styles.friendCard}>
           <View style={styles.friendHeader}>
             <View style={styles.friendTitleRow}>
@@ -758,9 +848,10 @@ export default function SummaryScreen() {
             </View>
           )}
         </View>
+        )}
 
         {guest && !isForFriend && (
-          <SectionCard title="Contact details (no OTP)">
+          <SectionCard title="Contact details">
             <TextInput style={{ borderWidth: 1, borderColor: Colors.border, padding: 12, borderRadius: 8, marginBottom: 8 }} placeholder="Your name" value={guestName} onChangeText={setGuestName} maxLength={100} />
             <TextInput style={{ borderWidth: 1, borderColor: Colors.border, padding: 12, borderRadius: 8 }} placeholder="10-digit mobile number" keyboardType="phone-pad" value={guestPhone} onChangeText={v => setGuestPhone(v.replace(/\D/g, '').slice(0, 10))} maxLength={10} />
           </SectionCard>
@@ -908,14 +999,48 @@ export default function SummaryScreen() {
           })}
         </SectionCard>
 
-        {/* Bill breakdown */}
-        <SectionCard title="🧾 Bill Summary">
-          <BillRow label="Subtotal" value={`₹${cart.subtotal.toLocaleString('en-IN')}`} />
-          {cart.discount > 0 && (
-            <BillRow label="Discount" value={`-₹${cart.discount.toLocaleString('en-IN')}`} />
+        {/* Bill breakdown (authoritative server quote when available) */}
+        <SectionCard title="Bill Summary">
+          {quoteLoading ? (
+            <View style={{ paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <ActivityIndicator size="small" color={Colors.primary} />
+              <Text style={{ fontSize: 12.5, color: Colors.textMuted }}>Updating authoritative quote...</Text>
+            </View>
+          ) : null}
+          <BillRow
+            label="Service Subtotal"
+            value={`₹${Math.round(serverQuote?.baseSubtotal ?? cart.subtotal).toLocaleString('en-IN')}`}
+          />
+          {(serverQuote?.addonTotal ?? 0) > 0 && (
+            <BillRow
+              label="Add-ons"
+              value={`₹${Math.round(serverQuote!.addonTotal).toLocaleString('en-IN')}`}
+            />
+          )}
+          {(serverQuote?.platformFee ?? 0) > 0 && (
+            <BillRow
+              label="Platform Fee"
+              value={`₹${Math.round(serverQuote!.platformFee).toLocaleString('en-IN')}`}
+            />
+          )}
+          {(serverQuote?.taxAmount ?? 0) > 0 && (
+            <BillRow
+              label="Taxes & GST"
+              value={`₹${Math.round(serverQuote!.taxAmount).toLocaleString('en-IN')}`}
+            />
+          )}
+          {(serverQuote?.discountAmount ?? cart.discount) > 0 && (
+            <BillRow
+              label="Discount"
+              value={`-₹${Math.round(serverQuote?.discountAmount ?? cart.discount).toLocaleString('en-IN')}`}
+            />
           )}
           <View style={styles.divider} />
-          <BillRow label="Total Amount" value={`₹${cart.total.toLocaleString('en-IN')}`} highlight />
+          <BillRow
+            label="Total Payable"
+            value={`₹${Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')}`}
+            highlight
+          />
         </SectionCard>
       </ScrollView>
 
@@ -923,7 +1048,9 @@ export default function SummaryScreen() {
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
         <View style={styles.footerTotal}>
           <Text style={styles.footerTotalLabel}>Total Payable</Text>
-          <Text style={styles.footerTotalValue}>₹{cart.total.toLocaleString('en-IN')}</Text>
+          <Text style={styles.footerTotalValue}>
+            ₹{Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')}
+          </Text>
         </View>
         <TouchableOpacity
           style={[

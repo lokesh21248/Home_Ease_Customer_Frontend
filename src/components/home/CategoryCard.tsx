@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Platform } from 'react-native';
 import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 import { HomeColors } from './types';
 import { Typography } from '../../constants/theme';
-import { getCategoryFallbackImage } from '../../hooks/useCategories';
 
 interface CategoryCardProps {
   id: string;
@@ -16,10 +16,12 @@ interface CategoryCardProps {
 export function CategoryCard({ id, name, image, width, onPress }: CategoryCardProps) {
   const [imageError, setImageError] = useState(false);
 
-  const fallbackUri = getCategoryFallbackImage(name);
-  const imageSource = !imageError && image
-    ? (typeof image === 'string' ? { uri: image } : image)
-    : { uri: fallbackUri };
+  const hasValidImage = !imageError && Boolean(image);
+  const imageSource = hasValidImage
+    ? typeof image === 'string'
+      ? { uri: image }
+      : image
+    : null;
 
   const imageHeight = Math.round(width * 0.74);
   const textHeight = 42;
@@ -37,17 +39,22 @@ export function CategoryCard({ id, name, image, width, onPress }: CategoryCardPr
       ]}
       onPress={() => onPress(id, name)}
       accessibilityRole="button"
-      accessibilityLabel={`Service Category: ${name}`}
+      accessibilityLabel={name}
     >
-      {/* Upper Card: Category Image with Fallback */}
       <View style={[styles.imageContainer, { height: imageHeight }]}>
-        <Image
-          source={imageSource}
-          style={styles.image}
-          contentFit="cover"
-          transition={150}
-          onError={() => setImageError(true)}
-        />
+        {imageSource ? (
+          <Image
+            source={imageSource}
+            style={styles.image}
+            contentFit="cover"
+            transition={150}
+            onError={() => setImageError(true)}
+          />
+        ) : (
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#EEF4FF' }}>
+            <Ionicons name="construct-outline" size={26} color="#155EEF" />
+          </View>
+        )}
       </View>
 
       {/* Lower Card: Category Name without truncation/overflow */}

@@ -29,7 +29,8 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
+import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -48,6 +49,7 @@ import {
   isLocationServicesEnabled,
   promptEnableLocationServices,
   searchLocations,
+  resolveLocationCoordinates,
   getCentroidForPincode,
   UserLocationData,
 } from '../../src/services/locationService';
@@ -57,7 +59,13 @@ import { isValidCoordinate } from '../../src/services/coordinates';
 
 type AddressType = 'Home' | 'Office' | 'Other';
 
-export default function AddressesScreen() {
+export default function AddressesScreenRoute() {
+  // Needs a customer account, which does not exist while sign-in is switched off.
+  if (!CUSTOMER_AUTH_ENABLED) return <Redirect href="/location/select" />;
+  return <AddressesScreen />;
+}
+
+function AddressesScreen() {
   const insets = useSafeAreaInsets();
   const { setAddress } = useCart();
   const { selectLocation, location: userLocation, address: userAddress } = useUserLocation();
@@ -143,7 +151,7 @@ export default function AddressesScreen() {
 
     let targetLat = addr.lat;
     let targetLng = addr.lng;
-    if (!targetLat || !targetLng || (cleanPin === '500010' && Math.abs(targetLat - 17.4947) < 0.005)) {
+    if (!targetLat || !targetLng) {
       const centroid = getCentroidForPincode(cleanPin);
       targetLat = centroid.latitude;
       targetLng = centroid.longitude;
@@ -198,8 +206,8 @@ export default function AddressesScreen() {
       userLocation && isValidCoordinate(userLocation.latitude, userLocation.longitude)
         ? userLocation
         : addresses.length > 0 && isValidCoordinate(addresses[0].lat, addresses[0].lng)
-        ? { latitude: addresses[0].lat, longitude: addresses[0].lng }
-        : null;
+          ? { latitude: addresses[0].lat, longitude: addresses[0].lng }
+          : null;
 
     if (startingCoords) {
       setCoords(startingCoords);
@@ -323,7 +331,7 @@ export default function AddressesScreen() {
       if (geo.pincode && !pincode) {
         void handlePincodeChange(geo.pincode);
       }
-    } catch {}
+    } catch { }
   };
 
   // 4. Search locations manually
@@ -351,7 +359,16 @@ export default function AddressesScreen() {
   };
 
   // Pick search result
-  const handleSelectSearchResult = (item: UserLocationData) => {
+  const handleSelectSearchResult = async (searchItem: UserLocationData) => {
+    // Backend autocomplete results carry no map position: resolve the real one, never guess it.
+    const item = await resolveLocationCoordinates(searchItem);
+    if (!item) {
+      Alert.alert(
+        'Address not found on the map',
+        "We couldn't find a map position for this address. Pick another result or use your current location.",
+      );
+      return;
+    }
     setCoords({
       latitude: item.coordinates.latitude,
       longitude: item.coordinates.longitude,
@@ -522,35 +539,10 @@ export default function AddressesScreen() {
       if (err?.status !== 401 && err?.status !== 403) {
         console.warn('[AddressesScreen] Save address error:', err);
       }
-      // Resilient fallback: set address locally so user is never blocked from completing a booking
-      const fallbackAddr: Address = {
-        ...payload,
-        id: editingId || `addr-${Date.now()}`,
-        userId: userId || '1270d52d-9f4e-4399-9a80-15cab07f1763',
-      };
-      setAddress(fallbackAddr);
-      selectLocation({
-        coordinates: { latitude: fallbackAddr.lat, longitude: fallbackAddr.lng },
-        address: {
-          formattedAddress: `${fallbackAddr.addressLine}, ${fallbackAddr.city}`,
-          shortAddress: fallbackAddr.title || fallbackAddr.city,
-          area: fallbackAddr.addressLine,
-          city: fallbackAddr.city,
-          state: fallbackAddr.state || 'Telangana',
-          pincode: cleanedPin,
-          addressLine: fallbackAddr.addressLine,
-          fullAddress: `${fallbackAddr.title ? fallbackAddr.title + ': ' : ''}${fallbackAddr.addressLine}, ${fallbackAddr.city}`,
-        },
-        isCustomSelected: true,
-      });
-      setModalVisible(false);
+      console.error('[Addresses] Save address failed:', err);
       Alert.alert(
-        'Address Set',
-        'Address selected for your booking.',
-        [
-          { text: 'Use for Booking', onPress: () => router.back() },
-          { text: 'Done', style: 'cancel' },
-        ]
+        'Could Not Save Address',
+        err?.message || 'Unable to save this address to the server. Please check your connection and try again.'
       );
     } finally {
       setSaving(false);

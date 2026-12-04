@@ -41,7 +41,11 @@ test('new verified customers receive authenticated state before returning', () =
 
 test('auth layout does not erase return-to-booking navigation on successful OTP', () => {
   const layout = read('app/(auth)/_layout.tsx');
-  assert.doesNotMatch(layout, /Redirect href="\/\(tabs\)"/);
+  // With sign-in enabled nothing here may redirect on authentication state. The one redirect is the feature
+  // switch that makes the sign-in screens unreachable while customer sign-in is off.
+  assert.doesNotMatch(layout, /isAuthenticated\s*\)|useAuth\(/);
+  assert.equal((layout.match(/<Redirect /g) || []).length, 1);
+  assert.match(layout, /if \(!CUSTOMER_AUTH_ENABLED\) return <Redirect /);
 });
 
 test('slot discovery, hold, release are public before customer phone verification', () => {

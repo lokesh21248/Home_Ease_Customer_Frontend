@@ -16,7 +16,8 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
+import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -24,7 +25,13 @@ import { userApi } from '../../src/api/client';
 import { useAuth } from '../../src/context/AuthContext';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
 
-export default function EditProfileScreen() {
+export default function EditProfileScreenRoute() {
+  // Needs a customer account, which does not exist while sign-in is switched off.
+  if (!CUSTOMER_AUTH_ENABLED) return <Redirect href="/(tabs)" />;
+  return <EditProfileScreen />;
+}
+
+function EditProfileScreen() {
   const insets = useSafeAreaInsets();
   const { user, updateLocalUser } = useAuth();
 

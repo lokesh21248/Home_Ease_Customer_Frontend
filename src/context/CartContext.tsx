@@ -1,33 +1,67 @@
 /**
- * BookingCartContext — manages service selection, addons,
- * address, time slot, coupon, and payment method state
- * across the multi-step booking flow.
+ * BookingCartContext — Services-Only booking cart & multi-step checkout state.
+ *
+ * Uses `services.service_id` as the canonical identity while maintaining
+ * lightweight compatibility adapters so any legacy UI callers compile safely.
  */
 
 import React, { createContext, useCallback, useContext, useMemo, useReducer } from 'react';
 import {
-  ServiceCategory,
-  SubService,
   Addon,
   Address,
-  TimeSlot,
+  BookableService,
   CouponValidationResponse,
+  DynamicServiceDetail,
   HoldResponse,
+  PricingType,
+  ServiceCategory,
+  SubService,
+  TimeSlot,
 } from '../api/client';
-
-// ─── Cart Item Types ──────────────────────────────────────────────────────────
-export interface CartSubService {
-  subService: SubService;
-  quantity: number;
-  selectedAddons: { addon: Addon; quantity: number }[];
-}
 
 export type PaymentMethod = 'COD' | 'UPI' | 'CARD' | 'NET_BANKING' | 'WALLET';
 
-// ─── Cart State ───────────────────────────────────────────────────────────────
+export interface CartServiceItem {
+  serviceId: string;
+  serviceName: string;
+  imageUrl?: string;
+  pricingType?: PricingType;
+  unitPrice: number;
+  estimatedMinutes: number;
+  quantity: number;
+  durationId?: string;
+  durationLabel?: string;
+  packageId?: string;
+  packageName?: string;
+  defaultSubServiceId?: string;
+  /** Non-empty only when the customer explicitly picked an explicit legacy sub-service row. */
+  legacySubServiceId?: string;
+  subService: SubService;
+  selectedAddons: { addon: Addon; quantity: number }[];
+}
+
+/** Legacy alias kept for store/component compatibility. */
+export type CartSubService = CartServiceItem;
+
+export interface SelectServiceOptions {
+  quantity?: number;
+  unitPrice?: number;
+  estimatedMinutes?: number;
+  durationId?: string;
+  durationLabel?: string;
+  packageId?: string;
+  packageName?: string;
+  subService?: SubService;
+  addons?: Addon[];
+  bookingType?: 'INSTANT' | 'SCHEDULED';
+}
+
 interface CartState {
+  /** Canonical selected BookableService */
+  selectedService: BookableService | null;
+  /** Compatibility alias mirroring selectedService */
   category: ServiceCategory | null;
-  items: CartSubService[];
+  items: CartServiceItem[];
   selectedAddress: Address | null;
   selectedSlot: TimeSlot | null;
   selectedDate: string | null;
@@ -42,6 +76,7 @@ interface CartState {
 }
 
 const initialState: CartState = {
+  selectedService: null,
   category: null,
   items: [],
   selectedAddress: null,
@@ -57,13 +92,16 @@ const initialState: CartState = {
   total: 0,
 };
 
-// ─── Actions ──────────────────────────────────────────────────────────────────
 type CartAction =
-  | { type: 'SET_CATEGORY'; payload: ServiceCategory }
+  | { type: 'SET_CATEGORY'; payload: BookableService }
+  | {
+      type: 'SELECT_SERVICE_FOR_BOOKING';
+      payload: { service: BookableService | DynamicServiceDetail; options?: SelectServiceOptions };
+    }
   | { type: 'ADD_SUB_SERVICE'; payload: SubService }
   | { type: 'REMOVE_SUB_SERVICE'; payload: string }
-  | { type: 'UPDATE_QUANTITY'; payload: { subServiceId: string; quantity: number } }
-  | { type: 'TOGGLE_ADDON'; payload: { subServiceId: string; addon: Addon } }
+  | { type: 'UPDATE_QUANTITY'; payload: { id: string; quantity: number } }
+  | { type: 'TOGGLE_ADDON'; payload: { id: string; addon: Addon } }
   | { type: 'SET_ADDRESS'; payload: Address }
   | { type: 'SET_SLOT'; payload: { slot: TimeSlot; date: string } }
   | { type: 'SET_BOOKING_TYPE'; payload: { bookingType: 'INSTANT' | 'SCHEDULED'; eta?: number } }
@@ -73,65 +111,211 @@ type CartAction =
   | { type: 'CLEAR_CART' };
 
 function computeTotals(
-  items: CartSubService[],
-  coupon: CouponValidationResponse | null,
+  items: CartServiceItem[],
+  coupon: CouponValidationResponse | null
 ): { subtotal: number; discount: number; total: number } {
   const subtotal = items.reduce((sum, item) => {
-    const base = item.subService.basePrice * item.quantity;
+    const base = (Number(item.unitPrice) || 0) * item.quantity;
     const addonsTotal = item.selectedAddons.reduce(
-      (a, { addon, quantity }) => a + addon.price * quantity,
-      0,
+      (a, { addon, quantity }) => a + (Number(addon.price) || 0) * quantity,
+      0
     );
     return sum + base + addonsTotal;
   }, 0);
 
-  const discount = coupon ? coupon.discountAmount : 0;
+  const discount = coupon ? Math.max(0, Number(coupon.discountAmount) || 0) : 0;
   const total = Math.max(0, subtotal - discount);
 
   return { subtotal, discount, total };
 }
 
+function normalizeBookableService(svc: BookableService | DynamicServiceDetail): BookableService {
+  const detail = svc as DynamicServiceDetail;
+  const bookable = svc as BookableService;
+  const resolvedName = bookable.name || detail.serviceName || 'Home Service';
+  const resolvedPrice = Number(
+    bookable.basePrice ?? detail.basePrice ?? bookable.startingPrice ?? detail.startingPrice ?? 0
+  );
+  const resolvedMins = Number(bookable.estimatedMinutes ?? detail.estimatedMinutes ?? 60);
+  const resolvedImage = bookable.imageUrl || detail.imageUrl || detail.bannerImage || '';
+
+  return {
+    serviceId: svc.serviceId,
+    name: resolvedName,
+    slug: bookable.slug || detail.slug,
+    subtitle: svc.subtitle,
+    shortDescription: bookable.shortDescription || detail.shortDescription,
+    description: svc.description || '',
+    imageUrl: resolvedImage,
+    bannerImageUrl: bookable.bannerImageUrl || detail.bannerImageUrl || detail.bannerImage,
+    basePrice: Number.isFinite(resolvedPrice) ? resolvedPrice : 0,
+    startingPrice: Number.isFinite(resolvedPrice) ? resolvedPrice : 0,
+    estimatedMinutes: Number.isFinite(resolvedMins) && resolvedMins > 0 ? resolvedMins : 60,
+    pricingType: bookable.pricingType || detail.pricingType || 'FIXED',
+    rating: svc.rating,
+    totalReviews: svc.totalReviews,
+    isActive: bookable.isActive ?? detail.isActive ?? true,
+    isFeatured: bookable.isFeatured ?? detail.isFeatured,
+    displayOrder: bookable.displayOrder ?? detail.displayOrder,
+    bookingTypes: svc.bookingTypes,
+    defaultSubServiceId: bookable.defaultSubServiceId || detail.defaultSubServiceId,
+    subServices: svc.subServices,
+  };
+}
+
+function buildCartItem(
+  service: BookableService,
+  options?: SelectServiceOptions
+): CartServiceItem {
+  const explicitSub = options?.subService;
+  const unitPrice = Number(
+    options?.unitPrice ??
+      explicitSub?.basePrice ??
+      service.basePrice ??
+      service.startingPrice ??
+      0
+  );
+  const estimatedMinutes = Number(
+    options?.estimatedMinutes ??
+      explicitSub?.estimatedMins ??
+      service.estimatedMinutes ??
+      60
+  );
+  const resolvedDefaultSubId =
+    explicitSub?.subServiceId || service.defaultSubServiceId || service.serviceId;
+
+  const compatSubService: SubService = explicitSub ?? {
+    subServiceId: resolvedDefaultSubId,
+    serviceId: service.serviceId,
+    name: service.name,
+    pricingType: service.pricingType === 'HOURLY' ? 'HOURLY' : 'FIXED',
+    basePrice: unitPrice,
+    unitLabel: 'service',
+    estimatedMins: estimatedMinutes,
+    imageUrl: service.imageUrl,
+    isActive: true,
+    addons: [],
+  };
+
+  return {
+    serviceId: service.serviceId,
+    serviceName: service.name,
+    imageUrl: service.imageUrl,
+    pricingType: service.pricingType,
+    unitPrice: Number.isFinite(unitPrice) && unitPrice >= 0 ? unitPrice : 0,
+    estimatedMinutes: Number.isFinite(estimatedMinutes) && estimatedMinutes > 0 ? estimatedMinutes : 60,
+    quantity: Math.max(1, Number(options?.quantity) || 1),
+    durationId: options?.durationId,
+    durationLabel: options?.durationLabel,
+    packageId: options?.packageId,
+    packageName: options?.packageName,
+    defaultSubServiceId: service.defaultSubServiceId,
+    legacySubServiceId: explicitSub?.subServiceId,
+    subService: compatSubService,
+    selectedAddons: Array.isArray(options?.addons)
+      ? options.addons.map((addon) => ({ addon, quantity: 1 }))
+      : [],
+  };
+}
+
 function cartReducer(state: CartState, action: CartAction): CartState {
   switch (action.type) {
-    case 'SET_CATEGORY':
-      if (state.category?.serviceId === action.payload.serviceId) {
-        return { ...state, category: action.payload };
+    case 'SET_CATEGORY': {
+      const normalized = normalizeBookableService(action.payload);
+      if (state.selectedService?.serviceId === normalized.serviceId) {
+        return { ...state, selectedService: normalized, category: normalized };
       }
-      return { ...initialState, category: action.payload };
+      return {
+        ...initialState,
+        selectedAddress: state.selectedAddress,
+        selectedService: normalized,
+        category: normalized,
+      };
+    }
+
+    case 'SELECT_SERVICE_FOR_BOOKING': {
+      const normalized = normalizeBookableService(action.payload.service);
+      const nextItem = buildCartItem(normalized, action.payload.options);
+      const sameService = state.selectedService?.serviceId === normalized.serviceId;
+      const newItems = [nextItem];
+      const bookingType =
+        action.payload.options?.bookingType ??
+        (sameService ? state.bookingType : 'INSTANT');
+
+      return {
+        ...state,
+        selectedService: normalized,
+        category: normalized,
+        items: newItems,
+        bookingType,
+        selectedSlot: sameService ? state.selectedSlot : null,
+        selectedDate: sameService ? state.selectedDate : null,
+        activeHold: sameService ? state.activeHold : null,
+        ...computeTotals(newItems, state.coupon),
+      };
+    }
 
     case 'ADD_SUB_SERVICE': {
-      const exists = state.items.some(
-        (i) => i.subService.subServiceId === action.payload.subServiceId,
+      const sub = action.payload;
+      const serviceMeta =
+        state.selectedService ??
+        normalizeBookableService({
+          serviceId: sub.serviceId,
+          name: sub.name,
+          description: '',
+          imageUrl: sub.imageUrl || '',
+          basePrice: sub.basePrice,
+          estimatedMinutes: sub.estimatedMins,
+          isActive: true,
+        });
+      const existing = state.items.some(
+        (i) =>
+          i.subService.subServiceId === sub.subServiceId ||
+          i.serviceId === sub.subServiceId
       );
-      if (exists) return state;
-      const newItems = [
-        ...state.items,
-        { subService: action.payload, quantity: 1, selectedAddons: [] },
-      ];
-      return { ...state, items: newItems, ...computeTotals(newItems, state.coupon) };
+      if (existing) return state;
+
+      const nextItem = buildCartItem(serviceMeta, {
+        subService: sub,
+        unitPrice: sub.basePrice,
+        estimatedMinutes: sub.estimatedMins,
+      });
+      const newItems = [...state.items, nextItem];
+      return {
+        ...state,
+        selectedService: serviceMeta,
+        category: serviceMeta,
+        items: newItems,
+        ...computeTotals(newItems, state.coupon),
+      };
     }
 
     case 'REMOVE_SUB_SERVICE': {
       const newItems = state.items.filter(
-        (i) => i.subService.subServiceId !== action.payload,
+        (i) => i.serviceId !== action.payload && i.subService.subServiceId !== action.payload
       );
       return { ...state, items: newItems, ...computeTotals(newItems, state.coupon) };
     }
 
     case 'UPDATE_QUANTITY': {
       const newItems = state.items.map((i) =>
-        i.subService.subServiceId === action.payload.subServiceId
+        i.serviceId === action.payload.id || i.subService.subServiceId === action.payload.id
           ? { ...i, quantity: Math.max(1, action.payload.quantity) }
-          : i,
+          : i
       );
       return { ...state, items: newItems, ...computeTotals(newItems, state.coupon) };
     }
 
     case 'TOGGLE_ADDON': {
       const newItems = state.items.map((item) => {
-        if (item.subService.subServiceId !== action.payload.subServiceId) return item;
+        if (
+          item.serviceId !== action.payload.id &&
+          item.subService.subServiceId !== action.payload.id
+        ) {
+          return item;
+        }
         const addonIdx = item.selectedAddons.findIndex(
-          (a) => a.addon.addonId === action.payload.addon.addonId,
+          (a) => a.addon.addonId === action.payload.addon.addonId
         );
         const updatedAddons =
           addonIdx >= 0
@@ -152,7 +336,8 @@ function cartReducer(state: CartState, action: CartAction): CartState {
       return {
         ...state,
         bookingType: action.payload.bookingType,
-        estimatedArrivalMinutes: action.payload.eta !== undefined ? action.payload.eta : state.estimatedArrivalMinutes,
+        estimatedArrivalMinutes:
+          action.payload.eta !== undefined ? action.payload.eta : state.estimatedArrivalMinutes,
       };
 
     case 'SET_HOLD':
@@ -174,14 +359,17 @@ function cartReducer(state: CartState, action: CartAction): CartState {
   }
 }
 
-// ─── Context ──────────────────────────────────────────────────────────────────
 interface CartContextValue {
   cart: CartState;
-  setCategory: (c: ServiceCategory) => void;
+  selectServiceForBooking: (
+    service: BookableService | DynamicServiceDetail,
+    options?: SelectServiceOptions
+  ) => void;
+  setCategory: (c: BookableService) => void;
   addSubService: (s: SubService) => void;
   removeSubService: (id: string) => void;
-  updateQuantity: (subServiceId: string, quantity: number) => void;
-  toggleAddon: (subServiceId: string, addon: Addon) => void;
+  updateQuantity: (id: string, quantity: number) => void;
+  toggleAddon: (id: string, addon: Addon) => void;
   setAddress: (a: Address) => void;
   setSlot: (slot: TimeSlot, date: string) => void;
   setActiveHold: (hold: HoldResponse | null) => void;
@@ -189,8 +377,9 @@ interface CartContextValue {
   setCoupon: (c: CouponValidationResponse | null) => void;
   setPaymentMethod: (m: PaymentMethod) => void;
   clearCart: () => void;
+  isServiceSelected: (serviceId: string) => boolean;
   isSubServiceSelected: (id: string) => boolean;
-  isAddonSelected: (subServiceId: string, addonId: string) => boolean;
+  isAddonSelected: (id: string, addonId: string) => boolean;
   itemCount: number;
 }
 
@@ -199,44 +388,85 @@ const CartContext = createContext<CartContextValue | null>(null);
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cart, dispatch] = useReducer(cartReducer, initialState);
 
-  const setCategory = useCallback((c: ServiceCategory) => dispatch({ type: 'SET_CATEGORY', payload: c }), []);
-  const addSubService = useCallback((s: SubService) => dispatch({ type: 'ADD_SUB_SERVICE', payload: s }), []);
-  const removeSubService = useCallback((id: string) => dispatch({ type: 'REMOVE_SUB_SERVICE', payload: id }), []);
-  const updateQuantity = useCallback((subServiceId: string, quantity: number) =>
-    dispatch({ type: 'UPDATE_QUANTITY', payload: { subServiceId, quantity } }), []);
-  const toggleAddon = useCallback((subServiceId: string, addon: Addon) =>
-    dispatch({ type: 'TOGGLE_ADDON', payload: { subServiceId, addon } }), []);
+  const selectServiceForBooking = useCallback(
+    (service: BookableService | DynamicServiceDetail, options?: SelectServiceOptions) =>
+      dispatch({ type: 'SELECT_SERVICE_FOR_BOOKING', payload: { service, options } }),
+    []
+  );
+  const setCategory = useCallback(
+    (c: BookableService) => dispatch({ type: 'SET_CATEGORY', payload: c }),
+    []
+  );
+  const addSubService = useCallback(
+    (s: SubService) => dispatch({ type: 'ADD_SUB_SERVICE', payload: s }),
+    []
+  );
+  const removeSubService = useCallback(
+    (id: string) => dispatch({ type: 'REMOVE_SUB_SERVICE', payload: id }),
+    []
+  );
+  const updateQuantity = useCallback(
+    (id: string, quantity: number) =>
+      dispatch({ type: 'UPDATE_QUANTITY', payload: { id, quantity } }),
+    []
+  );
+  const toggleAddon = useCallback(
+    (id: string, addon: Addon) => dispatch({ type: 'TOGGLE_ADDON', payload: { id, addon } }),
+    []
+  );
   const setAddress = useCallback((a: Address) => dispatch({ type: 'SET_ADDRESS', payload: a }), []);
-  const setSlot = useCallback((slot: TimeSlot, date: string) =>
-    dispatch({ type: 'SET_SLOT', payload: { slot, date } }), []);
-  const setActiveHold = useCallback((hold: HoldResponse | null) =>
-    dispatch({ type: 'SET_HOLD', payload: hold }), []);
-  const setBookingType = useCallback((bookingType: 'INSTANT' | 'SCHEDULED', eta?: number) =>
-    dispatch({ type: 'SET_BOOKING_TYPE', payload: { bookingType, eta } }), []);
-  const setCoupon = useCallback((c: CouponValidationResponse | null) =>
-    dispatch({ type: 'SET_COUPON', payload: c }), []);
-  const setPaymentMethod = useCallback((m: PaymentMethod) =>
-    dispatch({ type: 'SET_PAYMENT_METHOD', payload: m }), []);
+  const setSlot = useCallback(
+    (slot: TimeSlot, date: string) => dispatch({ type: 'SET_SLOT', payload: { slot, date } }),
+    []
+  );
+  const setActiveHold = useCallback(
+    (hold: HoldResponse | null) => dispatch({ type: 'SET_HOLD', payload: hold }),
+    []
+  );
+  const setBookingType = useCallback(
+    (bookingType: 'INSTANT' | 'SCHEDULED', eta?: number) =>
+      dispatch({ type: 'SET_BOOKING_TYPE', payload: { bookingType, eta } }),
+    []
+  );
+  const setCoupon = useCallback(
+    (c: CouponValidationResponse | null) => dispatch({ type: 'SET_COUPON', payload: c }),
+    []
+  );
+  const setPaymentMethod = useCallback(
+    (m: PaymentMethod) => dispatch({ type: 'SET_PAYMENT_METHOD', payload: m }),
+    []
+  );
   const clearCart = useCallback(() => dispatch({ type: 'CLEAR_CART' }), []);
 
+  const isServiceSelected = useCallback(
+    (serviceId: string) =>
+      cart.selectedService?.serviceId === serviceId ||
+      cart.items.some((i) => i.serviceId === serviceId),
+    [cart.selectedService, cart.items]
+  );
+
   const isSubServiceSelected = useCallback(
-    (id: string) => cart.items.some((i) => i.subService.subServiceId === id),
-    [cart.items],
+    (id: string) =>
+      cart.items.some((i) => i.serviceId === id || i.subService.subServiceId === id),
+    [cart.items]
   );
 
   const isAddonSelected = useCallback(
-    (subServiceId: string, addonId: string) => {
-      const item = cart.items.find((i) => i.subService.subServiceId === subServiceId);
+    (id: string, addonId: string) => {
+      const item = cart.items.find(
+        (i) => i.serviceId === id || i.subService.subServiceId === id
+      );
       return !!item?.selectedAddons.some((a) => a.addon.addonId === addonId);
     },
-    [cart.items],
+    [cart.items]
   );
 
-  const itemCount = cart.items.length;
+  const itemCount = cart.items.reduce((sum, i) => sum + i.quantity, 0) || (cart.selectedService ? 1 : 0);
 
   const value = useMemo<CartContextValue>(
     () => ({
       cart,
+      selectServiceForBooking,
       setCategory,
       addSubService,
       removeSubService,
@@ -249,12 +479,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setCoupon,
       setPaymentMethod,
       clearCart,
+      isServiceSelected,
       isSubServiceSelected,
       isAddonSelected,
       itemCount,
     }),
     [
       cart,
+      selectServiceForBooking,
       setCategory,
       addSubService,
       removeSubService,
@@ -267,10 +499,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setCoupon,
       setPaymentMethod,
       clearCart,
+      isServiceSelected,
       isSubServiceSelected,
       isAddonSelected,
       itemCount,
-    ],
+    ]
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

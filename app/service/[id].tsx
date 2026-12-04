@@ -1,480 +1,262 @@
 /**
- * Service Details Screen — Pronto-style hero banner, specs, tabs, checklist, sub-services & Book Now.
+ * Service Details Screen (Services-Only Architecture)
+ * Displays canonical BookableService details, optional durations/packages/addons,
+ * authoritative server pricing quote, and proceeds directly to Date & Time selection.
  * Route: /service/[id]
  */
 
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
-  StyleSheet,
-  Pressable,
   ActivityIndicator,
-  Animated,
-  TouchableOpacity,
+  Pressable,
+  ScrollView,
   Share,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { SubService, Addon } from '../../src/api/client';
+import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  Addon,
+  ServiceDurationItem,
+  ServicePackageItem,
+  ServiceQuoteResponse,
+  SubService,
+  servicesApi,
+} from '../../src/api/client';
 import { useCart } from '../../src/context/CartContext';
-import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
-import { useSubServices } from '../../src/hooks/useSubServices';
-import { DurationSelector, DEFAULT_DURATION_PLANS, DurationPlan } from '../../src/components/common/DurationSelector';
+import { useServiceDetail } from '../../src/hooks/useServiceDetail';
+import { BookingProgressBar } from '../../src/components/common/BookingProgressBar';
+import { useLanguage } from '../../src/i18n';
 
-function AddonChip({
-  addon,
-  selected,
-  onToggle,
-}: {
-  addon: Addon;
-  selected: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <Pressable
-      style={[styles.addonChip, selected && styles.addonChipSelected]}
-      onPress={onToggle}
-    >
-      {selected && <Text style={styles.addonCheck}>✓ </Text>}
-      <Text style={[styles.addonName, selected && styles.addonNameSelected]}>
-        {addon.name}
-      </Text>
-      <Text style={[styles.addonPrice, selected && styles.addonPriceSelected]}>
-        +₹{addon.price}
-      </Text>
-    </Pressable>
-  );
-}
-
-function SubServiceCard({
-  item,
-  selected,
-  onSelect,
-  onRemove,
-  onAddonToggle,
-  isAddonSelected,
-}: {
-  item: SubService;
-  selected: boolean;
-  onSelect: () => void;
-  onRemove: () => void;
-  onAddonToggle: (addon: Addon) => void;
-  isAddonSelected: (addonId: string) => boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-
-  const handlePressIn = () =>
-    Animated.spring(scaleAnim, { toValue: 0.98, useNativeDriver: true }).start();
-  const handlePressOut = () =>
-    Animated.spring(scaleAnim, { toValue: 1, tension: 200, useNativeDriver: true }).start();
-
-  const hrs = Math.floor(item.estimatedMins / 60);
-  const mins = item.estimatedMins % 60;
-  const duration = hrs > 0 ? `${hrs}h ${mins > 0 ? `${mins}m` : ''}` : `${mins}m`;
-
-  return (
-    <Animated.View style={[styles.subCard, selected && styles.subCardSelected, { transform: [{ scale: scaleAnim }] }]}>
-      <Pressable onPressIn={handlePressIn} onPressOut={handlePressOut} onPress={() => setExpanded((e) => !e)}>
-        <View style={styles.subCardHeader}>
-          {item.imageUrl ? (
-            <Image source={{ uri: item.imageUrl }} style={styles.subImage} contentFit="cover" />
-          ) : (
-            <View style={styles.subImagePlaceholder}>
-              <Text style={{ fontSize: 24 }}>🧹</Text>
-            </View>
-          )}
-          <View style={styles.subInfo}>
-            <Text style={styles.subName}>{item.name}</Text>
-            <View style={styles.subMeta}>
-              <View style={styles.metaTag}>
-                <Text style={styles.metaText}>⏱ {duration}</Text>
-              </View>
-              <View style={styles.metaTag}>
-                <Text style={styles.metaText}>{item.unitLabel}</Text>
-              </View>
-            </View>
-            <Text style={styles.subPrice}>₹{item.basePrice.toLocaleString('en-IN')}</Text>
-          </View>
-          <View style={styles.subAction}>
-            {selected ? (
-              <Pressable style={styles.removeBtn} onPress={onRemove}>
-                <Text style={styles.removeBtnText}>✕</Text>
-              </Pressable>
-            ) : (
-              <Pressable style={styles.addBtn} onPress={onSelect}>
-                <LinearGradient colors={[Colors.primary, Colors.primaryDark]} style={styles.addBtnGradient}>
-                  <Text style={styles.addBtnText}>+</Text>
-                </LinearGradient>
-              </Pressable>
-            )}
-          </View>
-        </View>
-
-        {/* Addons */}
-        {(expanded || selected) && item.addons?.length > 0 && (
-          <View style={styles.addonsSection}>
-            <Text style={styles.addonsTitle}>Available Add-ons</Text>
-            <View style={styles.addonsRow}>
-              {item.addons.filter((a) => a.isActive).map((addon) => (
-                <AddonChip
-                  key={addon.addonId}
-                  addon={addon}
-                  selected={isAddonSelected(addon.addonId)}
-                  onToggle={() => {
-                    if (!selected) onSelect();
-                    onAddonToggle(addon);
-                  }}
-                />
-              ))}
-            </View>
-          </View>
-        )}
-      </Pressable>
-    </Animated.View>
-  );
-}
-
-interface CategoryProfile {
-  categoryName: string;
-  subtitle: string;
-  heroImage: string;
-  rating: number;
-  reviewsCount: string;
-  specs: {
-    duration: string;
-    partner: string;
-    products: string;
-  };
-  description: string;
-  includedPoints: string[];
-  reviews: { author: string; rating: number; text: string; date: string }[];
-}
-
-function getCategoryType(id?: string, name?: string): 'massage' | 'electrician' | 'ac' | 'cleaning' {
-  const n = (name || '').toLowerCase();
-  const i = (id || '').toLowerCase();
-
-  if (
-    i === '6beaaf16-cb8b-4107-9f8b-617b23c0bd21' ||
-    n.includes('massage') ||
-    n.includes('spa') ||
-    n.includes('swedish') ||
-    n.includes('tissue') ||
-    n.includes('relaxer')
-  ) {
-    return 'massage';
-  }
-
-  if (
-    i === '6e2e370b-7d5e-46d2-944b-afe7c15db6d5' ||
-    n.includes('electric') ||
-    n.includes('ceiling fan') ||
-    n.includes('fan repair')
-  ) {
-    return 'electrician';
-  }
-
-  if (
-    i === '9b7f941c-ee83-4ffe-bd1d-2dacba5d4760' ||
-    n.includes('ac') ||
-    n.includes('air conditioner') ||
-    n.includes('jet wash')
-  ) {
-    return 'ac';
-  }
-
-  if (
-    i === 'be8bb640-cc11-4243-ab4a-5cbdf34a0937' ||
-    n.includes('clean') ||
-    n.includes('deep clean') ||
-    n.includes('home cleaning')
-  ) {
-    return 'cleaning';
-  }
-
-  return 'cleaning';
-}
-
-const CATEGORY_PROFILES: Record<'massage' | 'electrician' | 'ac' | 'cleaning', CategoryProfile> = {
-  massage: {
-    categoryName: 'Massage & Spa at Home',
-    subtitle: 'Certified wellness & therapeutic relaxation at home',
-    heroImage: 'https://images.unsplash.com/photo-1544161515-4ab6ce6db874?w=1000&auto=format&fit=crop&q=80',
-    rating: 4.9,
-    reviewsCount: '18,420+ reviews',
-    specs: {
-      duration: '30 - 75 Mins',
-      partner: 'Certified Therapists',
-      products: 'Aromatic Herbal Oils',
-    },
-    description:
-      'Indulge in professional, therapeutic at-home spa and massage treatments delivered by certified and background-verified therapists. Tailored pressure techniques promote blood circulation, muscle recovery, and profound stress relief.',
-    includedPoints: [
-      'Certified and background-verified wellness therapist',
-      'Single-use disposable hygienic linen and protective sheets',
-      'Premium aromatherapy and soothing herbal massage oils',
-      'Personalized pressure adjustment & tension knot consultation',
-      'Relaxing ambient music and complete post-session clean setup',
-    ],
-    reviews: [
-      {
-        author: 'Ananya R.',
-        rating: 5.0,
-        text: 'The therapist was extremely polite and skilled. My severe shoulder stiffness completely disappeared.',
-        date: '2 days ago',
-      },
-      {
-        author: 'Vikram S.',
-        rating: 5.0,
-        text: '5-star luxury spa experience right in my living room. Punctual, hygienic, and very relaxing.',
-        date: '1 week ago',
-      },
-      {
-        author: 'Pooja M.',
-        rating: 4.9,
-        text: 'Great experience! Herbal oils smelled lovely and left my skin feeling rejuvenated.',
-        date: '2 weeks ago',
-      },
-    ],
-  },
-  electrician: {
-    categoryName: 'Electrician Services',
-    subtitle: 'Prompt, certified repairs & electrical installations',
-    heroImage: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=1000&auto=format&fit=crop&q=80',
-    rating: 4.8,
-    reviewsCount: '15,800+ reviews',
-    specs: {
-      duration: '30 - 60 Mins',
-      partner: 'Licensed Electricians',
-      products: 'Insulated Safety Tools',
-    },
-    description:
-      'Certified and licensed electricians for safe, fast home repairs. Specializing in ceiling fan repair and installation, switchboard repair, MCB tripping resolution, chandelier fittings, and full wiring diagnostics.',
-    includedPoints: [
-      'Licensed electrician equipped with digital testing meters & safety kit',
-      'Comprehensive wiring diagnostic and circuit fault finding',
-      'Ceiling fan motor inspection, capacitor replacement & rebalancing',
-      'Genuine brand-compatible wiring & heavy-duty insulation tape',
-      'Post-service load testing and 30-day HomeEase service guarantee',
-    ],
-    reviews: [
-      {
-        author: 'Rahul K.',
-        rating: 5.0,
-        text: 'Ceiling fan was wobbling and buzzing loudly. Electrician fixed the capacitor and bearing in 20 minutes!',
-        date: '3 days ago',
-      },
-      {
-        author: 'Priya N.',
-        rating: 5.0,
-        text: 'Very professional. Brought all spare parts in his toolkit. Safe and clean workmanship.',
-        date: '1 week ago',
-      },
-      {
-        author: 'Deepak T.',
-        rating: 4.8,
-        text: 'Fixed multiple switches and installed a new ceiling fan cleanly. Worth every rupee.',
-        date: '3 weeks ago',
-      },
-    ],
-  },
-  ac: {
-    categoryName: 'AC Service & Repair',
-    subtitle: 'High-pressure jet pump wash & cooling optimization',
-    heroImage: 'https://images.unsplash.com/photo-1621905251918-48416bd8575a?w=1000&auto=format&fit=crop&q=80',
-    rating: 4.85,
-    reviewsCount: '24,190+ reviews',
-    specs: {
-      duration: '45 - 90 Mins',
-      partner: 'AC Specialists',
-      products: 'Jet Foam Technology',
-    },
-    description:
-      'Restore icy cooling and eliminate energy waste with our complete AC jet-pump servicing. Includes antibacterial indoor coil foam wash, outdoor condenser pressure rinse, drain pipe flushing, and gas pressure inspection.',
-    includedPoints: [
-      'High-pressure jet pump deep wash of cooling coil and indoor blower',
-      'Antibacterial foam application to eliminate stubborn mold & odor',
-      'Outdoor unit power spray & clearing of heat-exchange dust deposits',
-      'Refrigerant gas pressure, temperature delta & amperage testing',
-      '30-day cooling performance guarantee with zero mess cleanup',
-    ],
-    reviews: [
-      {
-        author: 'Karthik V.',
-        rating: 5.0,
-        text: 'The technician placed a plastic spill jacket around the AC so not a single drop touched the wall. Super cold cooling now!',
-        date: '2 days ago',
-      },
-      {
-        author: 'Sneha M.',
-        rating: 5.0,
-        text: 'Saved our summer! The AC had stopped cooling. Jet wash and gas check made it run like new.',
-        date: '1 week ago',
-      },
-      {
-        author: 'Arjun B.',
-        rating: 4.8,
-        text: 'Fast, efficient, and transparent pricing. Very impressed with the jet pump technology.',
-        date: '2 weeks ago',
-      },
-    ],
-  },
-  cleaning: {
-    categoryName: 'Home Cleaning',
-    subtitle: 'Intensive deep sanitization for sparkling fresh spaces',
-    heroImage: 'https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=1000&auto=format&fit=crop&q=80',
-    rating: 4.82,
-    reviewsCount: '28,340+ reviews',
-    specs: {
-      duration: '2 - 4 Hours',
-      partner: 'Trained Cleaners',
-      products: 'Hospital-Grade Agents',
-    },
-    description:
-      'Comprehensive deep cleaning for apartments and homes. Our verified crew utilizes mechanized single-disc scrubbing, industrial HEPA vacuuming, intensive kitchen degreasing, and bathroom descaling.',
-    includedPoints: [
-      'Kitchen deep degreasing, chimney exterior, gas stove & countertop scrub',
-      'Bathroom tile descaling, grout whitening, faucet polish & sanitization',
-      'Floor motorized machine scrubbing and edge dust vacuuming',
-      'Living area sofa, upholstery, and mattress HEPA dust extraction',
-      'Non-toxic, kid-safe, and pet-friendly hospital-grade disinfectants',
-    ],
-    reviews: [
-      {
-        author: 'Meera P.',
-        rating: 5.0,
-        text: 'The kitchen was full of tough oil stains from cooking. They made the tiles and chimney shine like brand new!',
-        date: '4 days ago',
-      },
-      {
-        author: 'Sandeep G.',
-        rating: 5.0,
-        text: 'Booked full home cleaning before housewarming. Crew was super hardworking and meticulous.',
-        date: '1 week ago',
-      },
-      {
-        author: 'Rohit D.',
-        rating: 4.8,
-        text: 'Bathroom descaling was incredible. Water hard-scale completely removed from glass partitions.',
-        date: '3 weeks ago',
-      },
-    ],
-  },
-};
+const PRIMARY_BLUE = '#155EEF';
+const WISHLIST_STORAGE_KEY = '@homeease/wishlist_ids';
 
 export default function ServiceDetailsScreen() {
-  const { id, name, subServiceId, price, image } = useLocalSearchParams<{
+  const { id, name, image } = useLocalSearchParams<{
     id: string;
     name?: string;
-    subServiceId?: string;
-    price?: string;
     image?: string;
   }>();
 
+  const serviceId = String(id || '').trim();
   const insets = useSafeAreaInsets();
+  const { t } = useLanguage();
+  const { selectServiceForBooking } = useCart();
+
   const {
-    cart,
-    addSubService,
-    removeSubService,
-    toggleAddon,
-    isSubServiceSelected,
-    isAddonSelected,
-    itemCount,
-    setCategory,
-  } = useCart();
+    data: serviceDetail,
+    isLoading,
+    isError,
+    refetch,
+  } = useServiceDetail(serviceId || undefined);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'included' | 'reviews'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'included' | 'notes'>('overview');
   const [isSaved, setIsSaved] = useState(false);
-  const [selectedDuration, setSelectedDuration] = useState<number>(60);
+  const [quantity, setQuantity] = useState(1);
+  const [selectedDuration, setSelectedDuration] = useState<ServiceDurationItem | null>(null);
+  const [selectedPackage, setSelectedPackage] = useState<ServicePackageItem | null>(null);
+  const [selectedLegacySub, setSelectedLegacySub] = useState<SubService | null>(null);
+  const [selectedAddons, setSelectedAddons] = useState<Addon[]>([]);
+  const [quote, setQuote] = useState<ServiceQuoteResponse | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
 
-  // Determine exact category profile
-  const categoryType = useMemo(
-    () => getCategoryType(id, (name as string) || cart.category?.name),
-    [id, name, cart.category?.name]
-  );
-  const profile = CATEGORY_PROFILES[categoryType];
-
-  const serviceTitle = (name as string) || profile.categoryName;
-  const activeHeroImage = (image as string) || profile.heroImage;
-
-  // ── Cached sub-services fetch ────────────────────────────────────────────
-  // useSubServices caches results per serviceId for 10 minutes.
-  // Navigating back and forward to this screen within that window costs 0 requests.
-  const { data: rawSubServices = [], isLoading: loading, refetch: refetchSubServices } = useSubServices(id as string);
-
-  // Sub-services loaded from backend API (with primary service fallback when empty)
-  const subServices = useMemo<SubService[]>(() => {
-    const list = rawSubServices.filter((s) => s.isActive);
-    if (list.length > 0) return list;
-    if (!id) return [];
-    const baseP = price
-      ? Number(price)
-      : categoryType === 'ac'
-      ? 499
-      : categoryType === 'cleaning'
-      ? 499
-      : categoryType === 'electrician'
-      ? 149
-      : 599;
-    return [
-      {
-        subServiceId: `${id}-standard-service`,
-        serviceId: id,
-        name: serviceTitle,
-        basePrice: baseP,
-        unitLabel: 'per service',
-        estimatedMins: selectedDuration || 60,
-        imageUrl: activeHeroImage,
-        isActive: true,
-        pricingType: 'FIXED',
-        addons: [],
-      },
-    ];
-  }, [rawSubServices, id, price, categoryType, serviceTitle, selectedDuration, activeHeroImage]);
-
+  // Sync saved wishlist flag
   useEffect(() => {
-    if (id) {
-      setCategory({
-        serviceId: id,
-        name: serviceTitle,
-        description: profile.description,
-        imageUrl: activeHeroImage,
-        isActive: true,
-      });
-    }
-  }, [id, serviceTitle, profile.description, activeHeroImage, setCategory]);
-
-  const error = '';
-
-  // Auto-select requested sub-service if navigated from a specific Popular Service
-  useEffect(() => {
-    if (subServices.length > 0) {
-      if (subServiceId) {
-        const found = subServices.find((s) => s.subServiceId === subServiceId);
-        if (found && !isSubServiceSelected(found.subServiceId)) {
-          addSubService(found);
+    if (!serviceId) return;
+    AsyncStorage.getItem(WISHLIST_STORAGE_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setIsSaved(parsed.includes(serviceId));
         }
-      } else if (name) {
-        const found = subServices.find(
-          (s) => s.name.toLowerCase() === (name as string).toLowerCase()
-        );
-        if (found && !isSubServiceSelected(found.subServiceId)) {
-          addSubService(found);
+      })
+      .catch(() => {});
+  }, [serviceId]);
+
+  const toggleWishlist = async () => {
+    if (!serviceId) return;
+    try {
+      const raw = await AsyncStorage.getItem(WISHLIST_STORAGE_KEY);
+      const list: string[] = raw ? JSON.parse(raw) : [];
+      const exists = list.includes(serviceId);
+      const next = exists ? list.filter((sid) => sid !== serviceId) : [...list, serviceId];
+      await AsyncStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(next));
+      setIsSaved(!exists);
+    } catch {
+      setIsSaved((prev) => !prev);
+    }
+  };
+
+  // Active durations, packages, legacy sub-services & addons
+  const durations = useMemo(
+    () =>
+      (serviceDetail?.durations ?? [])
+        .filter((d) => d && d.active !== false && Number(d.minutes) > 0)
+        .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.minutes - b.minutes),
+    [serviceDetail?.durations]
+  );
+
+  const packages = useMemo(
+    () =>
+      (serviceDetail?.packages ?? [])
+        .filter((p) => p && p.active !== false)
+        .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0)),
+    [serviceDetail?.packages]
+  );
+
+  const legacySubServices = useMemo(() => {
+    const raw = (serviceDetail?.subServices ?? []).filter(
+      (s) => s && s.subServiceId && s.isActive !== false
+    );
+    // Show legacy sub-service selector only when multiple distinct variants remain in a service
+    return raw.length > 1 ? raw : [];
+  }, [serviceDetail?.subServices]);
+
+  const availableAddons = useMemo(() => {
+    const map = new Map<string, Addon>();
+    for (const a of serviceDetail?.addons ?? []) {
+      if (a && a.addonId && a.isActive !== false) map.set(a.addonId, a);
+    }
+    if (selectedLegacySub) {
+      for (const a of selectedLegacySub.addons ?? []) {
+        if (a && a.addonId && a.isActive !== false && !map.has(a.addonId)) {
+          map.set(a.addonId, a);
+        }
+      }
+    } else if (serviceDetail?.subServices?.length === 1) {
+      for (const a of serviceDetail.subServices[0].addons ?? []) {
+        if (a && a.addonId && a.isActive !== false && !map.has(a.addonId)) {
+          map.set(a.addonId, a);
         }
       }
     }
-  }, [subServices, subServiceId, name, isSubServiceSelected, addSubService]);
+    return Array.from(map.values());
+  }, [serviceDetail, selectedLegacySub]);
+
+  // Select default options when loaded (without forcing one if none exist)
+  useEffect(() => {
+    if (!serviceDetail) return;
+    if (durations.length > 0 && !selectedDuration) {
+      setSelectedDuration(durations.find((d) => d.isPopular) || durations[0]);
+    }
+    if (packages.length > 0 && !selectedPackage) {
+      setSelectedPackage(null); // Packages remain opt-in unless chosen
+    }
+    if (legacySubServices.length > 1 && !selectedLegacySub) {
+      setSelectedLegacySub(legacySubServices[0]);
+    }
+  }, [serviceDetail, durations, packages.length, legacySubServices, selectedDuration, selectedPackage, selectedLegacySub]);
+
+  // Fetch authoritative quote from backend whenever pricing configuration changes
+  useEffect(() => {
+    if (!serviceId || !serviceDetail || serviceDetail.isActive === false) return;
+    let active = true;
+    setQuoteLoading(true);
+    servicesApi
+      .quoteService(serviceId, {
+        quantity,
+        durationId: selectedDuration?.durationId,
+        packageId: selectedPackage?.packageId,
+        subServiceId: selectedLegacySub?.subServiceId,
+        addons: selectedAddons.map((a) => ({ addonId: a.addonId, quantity: 1 })),
+      })
+      .then((res) => {
+        if (active) setQuote(res);
+      })
+      .catch(() => {
+        if (active) setQuote(null);
+      })
+      .finally(() => {
+        if (active) setQuoteLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    serviceId,
+    serviceDetail,
+    quantity,
+    selectedDuration?.durationId,
+    selectedPackage?.packageId,
+    selectedLegacySub?.subServiceId,
+    selectedAddons,
+  ]);
+
+  const serviceTitle =
+    serviceDetail?.serviceName || serviceDetail?.name || (name as string) || t('serviceDetails');
+  const serviceSubtitle =
+    serviceDetail?.shortDescription?.trim() || serviceDetail?.subtitle?.trim() || '';
+  const description = serviceDetail?.description?.trim() || '';
+
+  const heroImageUri = useMemo(() => {
+    const candidates = [
+      serviceDetail?.bannerImageUrl,
+      serviceDetail?.bannerImage,
+      serviceDetail?.imageUrl,
+      typeof image === 'string' ? image : '',
+    ];
+    for (const c of candidates) {
+      const trimmed = (c || '').trim();
+      if (
+        trimmed &&
+        (trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
+        !trimmed.includes('example.com')
+      ) {
+        return trimmed;
+      }
+    }
+    return '';
+  }, [serviceDetail, image]);
+
+  const baseUnitPrice = Number(
+    selectedPackage?.price ??
+      selectedDuration?.price ??
+      selectedLegacySub?.basePrice ??
+      serviceDetail?.basePrice ??
+      serviceDetail?.startingPrice ??
+      0
+  );
+  const addonsSum = selectedAddons.reduce((sum, a) => sum + (Number(a.price) || 0), 0);
+  const estimatedMinutes = Number(
+    selectedPackage?.durationMins ??
+      selectedDuration?.minutes ??
+      selectedLegacySub?.estimatedMins ??
+      quote?.estimatedMinutes ??
+      serviceDetail?.estimatedMinutes ??
+      60
+  );
+  const displayTotalPayable = Number(
+    quote?.totalPayable ?? baseUnitPrice * quantity + addonsSum
+  );
+
+  const isServiceUnavailable = serviceDetail?.isActive === false;
+  const bookingTypes =
+    Array.isArray(serviceDetail?.bookingTypes) && serviceDetail.bookingTypes.length > 0
+      ? serviceDetail.bookingTypes.map((bt) => String(bt).toUpperCase())
+      : ['INSTANT', 'SCHEDULED'];
+  const supportsInstant = bookingTypes.includes('INSTANT');
+
+  const toggleAddon = (addon: Addon) => {
+    setSelectedAddons((prev) =>
+      prev.some((a) => a.addonId === addon.addonId)
+        ? prev.filter((a) => a.addonId !== addon.addonId)
+        : [...prev, addon]
+    );
+  };
 
   const handleShare = async () => {
     try {
       await Share.share({
-        message: `Book ${serviceTitle} on HomeEase! Download HomeEase now.`,
+        message: `${serviceTitle} — ₹${Math.round(baseUnitPrice)} on HomeEase`,
       });
     } catch {
       // ignore
@@ -482,223 +264,414 @@ export default function ServiceDetailsScreen() {
   };
 
   const handleBookNow = () => {
-    if (subServices.length > 0 && itemCount === 0) {
-      addSubService(subServices[0]);
-    }
+    if (!serviceDetail || isServiceUnavailable) return;
+
+    selectServiceForBooking(serviceDetail, {
+      quantity,
+      unitPrice: baseUnitPrice,
+      estimatedMinutes,
+      durationId: selectedDuration?.durationId,
+      durationLabel: selectedDuration?.label,
+      packageId: selectedPackage?.packageId,
+      packageName: selectedPackage?.name,
+      subService: selectedLegacySub || undefined,
+      addons: selectedAddons,
+      bookingType: supportsInstant ? 'INSTANT' : 'SCHEDULED',
+    });
+
     router.push({
       pathname: '/booking/date-time',
-      params: { duration: String(selectedDuration) },
+      params: {
+        serviceId: serviceDetail.serviceId,
+        bookingType: supportsInstant ? 'INSTANT' : 'SCHEDULED',
+      },
     });
   };
 
-  const startingPrice =
-    subServices.length > 0
-      ? subServices[0].basePrice
-      : price
-      ? Number(price)
-      : 499;
+  if (isLoading && !serviceDetail) {
+    return (
+      <View style={styles.loadingScreen}>
+        <StatusBar style="dark" />
+        <ActivityIndicator size="large" color={PRIMARY_BLUE} />
+        <Text style={styles.loadingText}>{t('loadingServices')}</Text>
+      </View>
+    );
+  }
+
+  if (isError && !serviceDetail) {
+    return (
+      <View style={styles.loadingScreen}>
+        <StatusBar style="dark" />
+        <Ionicons name="alert-circle-outline" size={44} color="#DC2626" />
+        <Text style={styles.loadingText}>{t('noServicesFound')}</Text>
+        <View style={{ flexDirection: 'row', gap: 12 }}>
+          <Pressable style={styles.secondaryBtn} onPress={() => router.back()}>
+            <Text style={styles.secondaryBtnText}>← Back</Text>
+          </Pressable>
+          <Pressable style={styles.primaryBtn} onPress={() => refetch()}>
+            <Text style={styles.primaryBtnText}>{t('retry')}</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
+      <View style={[styles.topSafeFill, { height: insets.top, backgroundColor: PRIMARY_BLUE }]} />
+
+      {/* Sticky Progress Header */}
+      <View style={[styles.topHeader, { paddingTop: Math.max(insets.top, 12) }]}>
+        <View style={styles.headerNavRow}>
+          <Pressable
+            style={styles.iconCircle}
+            onPress={() => router.back()}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
+            <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
+          </Pressable>
+          <Text style={styles.headerNavTitle} numberOfLines={1}>
+            {t('serviceDetails')}
+          </Text>
+          <View style={styles.headerRight}>
+            <Pressable style={styles.iconCircle} onPress={handleShare} accessibilityLabel="Share">
+              <Ionicons name="share-outline" size={18} color="#FFFFFF" />
+            </Pressable>
+            <Pressable style={styles.iconCircle} onPress={toggleWishlist} accessibilityLabel="Wishlist">
+              <Ionicons
+                name={isSaved ? 'heart' : 'heart-outline'}
+                size={18}
+                color={isSaved ? '#FCA5A5' : '#FFFFFF'}
+              />
+            </Pressable>
+          </View>
+        </View>
+        <BookingProgressBar currentStep={1} />
+      </View>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.scroll, { paddingBottom: 85 + Math.max(insets.bottom, 16) }]}
+        contentContainerStyle={{ paddingBottom: 110 + Math.max(insets.bottom, 16) }}
       >
-        {/* Hero Image Section */}
+        {/* Hero Media */}
         <View style={styles.heroWrap}>
-          <Image
-            source={{ uri: activeHeroImage }}
-            style={styles.heroImage}
-            contentFit="cover"
-            transition={200}
-          />
-          <LinearGradient
-            colors={['rgba(0,0,0,0.5)', 'transparent', 'rgba(0,0,0,0.25)']}
-            style={styles.heroGradient}
-          />
+          {heroImageUri ? (
+            <Image
+              source={{ uri: heroImageUri }}
+              style={styles.heroImage}
+              contentFit="cover"
+              transition={200}
+            />
+          ) : (
+            <View style={styles.heroPlaceholder}>
+              <Ionicons name="construct-outline" size={52} color={PRIMARY_BLUE} />
+            </View>
+          )}
+        </View>
 
-          {/* Floating Top Nav Bar */}
-          <View style={[styles.navBar, { top: Math.max(insets.top, 16) + 4 }]}>
-            <Pressable style={styles.navBtn} onPress={() => router.back()} accessibilityLabel="Go back">
-              <Text style={styles.navIcon}>‹</Text>
-            </Pressable>
-            <View style={styles.navRight}>
-              <Pressable style={styles.navBtn} onPress={handleShare} accessibilityLabel="Share service">
-                <Text style={styles.navIconSmall}>↗</Text>
+        {/* Inactive warning banner */}
+        {isServiceUnavailable ? (
+          <View style={styles.unavailableBanner}>
+            <Ionicons name="warning-outline" size={18} color="#B91C1C" />
+            <Text style={styles.unavailableText}>{t('currentlyUnavailable')}</Text>
+          </View>
+        ) : null}
+
+        {/* Main Card */}
+        <View style={styles.sectionCard}>
+          <Text style={styles.serviceTitle}>{serviceTitle}</Text>
+          {serviceSubtitle ? <Text style={styles.serviceSubtitle}>{serviceSubtitle}</Text> : null}
+
+          {/* Rating, Price & Duration */}
+          <View style={styles.statsRow}>
+            <Text style={styles.priceValue}>
+              {serviceDetail?.pricingType === 'STARTING_FROM' ? `${t('startingFrom')} ` : ''}₹
+              {Math.round(baseUnitPrice).toLocaleString('en-IN')}
+              {serviceDetail?.pricingType === 'HOURLY' ? ` ${t('perHour')}` : ''}
+            </Text>
+
+            <View style={styles.metaBadges}>
+              <View style={styles.metaPill}>
+                <Ionicons name="time-outline" size={14} color={PRIMARY_BLUE} />
+                <Text style={styles.metaPillText}>
+                  {estimatedMinutes} {t('mins')}
+                </Text>
+              </View>
+              {typeof serviceDetail?.rating === 'number' && serviceDetail.rating > 0 ? (
+                <View style={styles.metaPill}>
+                  <Ionicons name="star" size={14} color="#F59E0B" />
+                  <Text style={styles.metaPillText}>
+                    {serviceDetail.rating.toFixed(1)}
+                    {serviceDetail.totalReviews > 0 ? ` (${serviceDetail.totalReviews})` : ''}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </View>
+
+          {/* Quantity selector */}
+          <View style={styles.quantityRow}>
+            <Text style={styles.quantityLabel}>{t('quantity')}</Text>
+            <View style={styles.stepper}>
+              <Pressable
+                style={styles.stepperBtn}
+                onPress={() => setQuantity((q) => Math.max(1, q - 1))}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease quantity"
+              >
+                <Ionicons name="remove" size={16} color={PRIMARY_BLUE} />
               </Pressable>
-              <Pressable style={styles.navBtn} onPress={() => setIsSaved(!isSaved)} accessibilityLabel="Favorite service">
-                <Text style={styles.navIconSmall}>{isSaved ? '❤️' : '🤍'}</Text>
+              <Text style={styles.stepperVal}>{quantity}</Text>
+              <Pressable
+                style={styles.stepperBtn}
+                onPress={() => setQuantity((q) => Math.min(10, q + 1))}
+                accessibilityRole="button"
+                accessibilityLabel="Increase quantity"
+              >
+                <Ionicons name="add" size={16} color={PRIMARY_BLUE} />
               </Pressable>
             </View>
           </View>
         </View>
 
-        {/* Content Card */}
-        <View style={styles.contentCard}>
-          <Text style={styles.serviceTitle}>{serviceTitle}</Text>
-          <Text style={styles.serviceSubtitle}>{profile.subtitle}</Text>
-
-          {/* Ratings row */}
-          <View style={styles.ratingRow}>
-            <View style={styles.starWrap}>
-              <Text style={styles.starIcon}>⭐</Text>
-              <Text style={styles.starText}>{profile.rating}</Text>
-            </View>
-            <Text style={styles.reviewCount}>({profile.reviewsCount})</Text>
-          </View>
-
-          {/* Pricing Row */}
-          <View style={styles.priceRow}>
-            <Text style={styles.currentPrice}>
-              Starting at ₹{startingPrice.toLocaleString('en-IN')}
-            </Text>
-            <View style={styles.discountBadge}>
-              <Text style={styles.discountText}>BEST PRICE</Text>
-            </View>
-          </View>
-
-          {/* Feature Badges */}
-          <View style={styles.featureBadges}>
-            <View style={styles.featurePill}>
-              <Text style={styles.featureIcon}>⏱</Text>
-              <Text style={styles.featureTitle}>{profile.specs.duration}</Text>
-              <Text style={styles.featureSub}>Duration</Text>
-            </View>
-            <View style={styles.featurePill}>
-              <Text style={styles.featureIcon}>👥</Text>
-              <Text style={styles.featureTitle}>{profile.specs.partner}</Text>
-              <Text style={styles.featureSub}>Partners</Text>
-            </View>
-            <View style={styles.featurePill}>
-              <Text style={styles.featureIcon}>🌿</Text>
-              <Text style={styles.featureTitle}>{profile.specs.products}</Text>
-              <Text style={styles.featureSub}>Products</Text>
+        {/* Backend Durations (only if configured) */}
+        {durations.length > 0 ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>{t('selectDuration')}</Text>
+            <View style={styles.chipsWrap}>
+              {durations.map((dur) => {
+                const selected = selectedDuration?.durationId === dur.durationId;
+                return (
+                  <Pressable
+                    key={dur.durationId}
+                    style={[styles.optionChip, selected && styles.optionChipSelected]}
+                    onPress={() => setSelectedDuration(dur)}
+                  >
+                    <Text style={[styles.optionChipTitle, selected && styles.optionChipTitleSelected]}>
+                      {dur.label || `${dur.minutes} ${t('mins')}`}
+                    </Text>
+                    <Text style={[styles.optionChipPrice, selected && styles.optionChipTitleSelected]}>
+                      ₹{Math.round(dur.price)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
           </View>
+        ) : null}
 
-          {/* Tab Bar */}
-          <View style={styles.tabsRow}>
-            {(['overview', 'included', 'reviews'] as const).map((tab) => {
-              const isActive = activeTab === tab;
-              const label =
-                tab === 'overview'
-                  ? 'Overview'
-                  : tab === 'included'
-                  ? "What's Included"
-                  : 'Reviews';
+        {/* Backend Packages (only if configured) */}
+        {packages.length > 0 ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>{t('selectPackage')}</Text>
+            {packages.map((pkg) => {
+              const selected = selectedPackage?.packageId === pkg.packageId;
               return (
                 <Pressable
-                  key={tab}
-                  style={[styles.tabItem, isActive && styles.tabItemActive]}
-                  onPress={() => setActiveTab(tab)}
+                  key={pkg.packageId}
+                  style={[styles.packageRow, selected && styles.packageRowSelected]}
+                  onPress={() =>
+                    setSelectedPackage(selected ? null : pkg)
+                  }
                 >
-                  <Text style={[styles.tabText, isActive && styles.tabTextActive]}>
-                    {label}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.packageTitle}>{pkg.name}</Text>
+                    {pkg.description ? (
+                      <Text style={styles.packageDesc}>{pkg.description}</Text>
+                    ) : null}
+                    {Array.isArray(pkg.inclusions) && pkg.inclusions.length > 0 ? (
+                      <Text style={styles.packageInclusions}>
+                        {pkg.inclusions.join(' • ')}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={styles.packagePrice}>₹{Math.round(pkg.price)}</Text>
+                    <Text style={styles.packageMins}>
+                      {pkg.durationMins} {t('mins')}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* Optional Multi-variant Sub-services ONLY for legacy multi-option services */}
+        {legacySubServices.length > 1 ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>Service Variant</Text>
+            <View style={styles.chipsWrap}>
+              {legacySubServices.map((sub) => {
+                const selected = selectedLegacySub?.subServiceId === sub.subServiceId;
+                return (
+                  <Pressable
+                    key={sub.subServiceId}
+                    style={[styles.optionChip, selected && styles.optionChipSelected]}
+                    onPress={() => setSelectedLegacySub(sub)}
+                  >
+                    <Text style={[styles.optionChipTitle, selected && styles.optionChipTitleSelected]}>
+                      {sub.name}
+                    </Text>
+                    <Text style={[styles.optionChipPrice, selected && styles.optionChipTitleSelected]}>
+                      ₹{Math.round(sub.basePrice)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Addons */}
+        {availableAddons.length > 0 ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>{t('optionalAddons')}</Text>
+            <View style={styles.chipsWrap}>
+              {availableAddons.map((addon) => {
+                const selected = selectedAddons.some((a) => a.addonId === addon.addonId);
+                return (
+                  <Pressable
+                    key={addon.addonId}
+                    style={[styles.optionChip, selected && styles.optionChipSelected]}
+                    onPress={() => toggleAddon(addon)}
+                  >
+                    <Text style={[styles.optionChipTitle, selected && styles.optionChipTitleSelected]}>
+                      {selected ? '✓ ' : '+ '}
+                      {addon.name}
+                    </Text>
+                    <Text style={[styles.optionChipPrice, selected && styles.optionChipTitleSelected]}>
+                      ₹{Math.round(addon.price)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Information Tabs */}
+        <View style={styles.sectionCard}>
+          <View style={styles.tabsRow}>
+            {(
+              [
+                { key: 'overview', label: t('serviceDetails') },
+                { key: 'included', label: t('whatsIncluded') },
+                { key: 'notes', label: t('thingsToKnow') },
+              ] as const
+            ).map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <Pressable
+                  key={tab.key}
+                  style={[styles.tabPill, active && styles.tabPillActive]}
+                  onPress={() => setActiveTab(tab.key)}
+                >
+                  <Text style={[styles.tabPillText, active && styles.tabPillTextActive]}>
+                    {tab.label}
                   </Text>
-                  {isActive && <View style={styles.tabIndicator} />}
                 </Pressable>
               );
             })}
           </View>
 
-          {/* Tab Content */}
           {activeTab === 'overview' ? (
-            <View style={styles.overviewSection}>
-              <Text style={styles.overviewDescription}>{profile.description}</Text>
-              <View style={styles.trustRow}>
-                <View style={styles.trustBadge}>
-                  <Text style={styles.trustText}>🛡️ 30-Day Guarantee</Text>
-                </View>
-                <View style={styles.trustBadge}>
-                  <Text style={styles.trustText}>⚡ 30-Min Arrival</Text>
-                </View>
-                <View style={styles.trustBadge}>
-                  <Text style={styles.trustText}>💯 Verified Pros</Text>
-                </View>
-              </View>
-            </View>
-          ) : activeTab === 'included' ? (
-            <View style={styles.checklistSection}>
-              {profile.includedPoints.map((pt, idx) => (
-                <View key={idx} style={styles.checkItem}>
-                  <View style={styles.checkCircle}>
-                    <Text style={styles.checkMark}>✓</Text>
-                  </View>
-                  <Text style={styles.checkText}>{pt}</Text>
-                </View>
-              ))}
-            </View>
-          ) : (
-            <View style={styles.reviewsList}>
-              {profile.reviews.map((r, idx) => (
-                <View key={idx} style={styles.reviewCard}>
-                  <View style={styles.reviewHeader}>
-                    <View style={styles.reviewAuthorRow}>
-                      <View style={styles.avatarCircle}>
-                        <Text style={styles.avatarText}>{r.author.charAt(0)}</Text>
+            <View style={styles.tabBody}>
+              {description ? <Text style={styles.bodyText}>{description}</Text> : null}
+              <Text style={styles.trustLine}>• {t('verifiedProfessionals')}</Text>
+              {(serviceDetail?.howItWorks ?? []).length > 0 ? (
+                <View style={{ marginTop: 10, gap: 10 }}>
+                  <Text style={styles.subHeading}>{t('howItWorks')}</Text>
+                  {serviceDetail!.howItWorks.map((step, idx) => (
+                    <View key={step.stepId || idx} style={styles.stepRow}>
+                      <View style={styles.stepBadge}>
+                        <Text style={styles.stepBadgeText}>{step.stepNumber || idx + 1}</Text>
                       </View>
-                      <View>
-                        <Text style={styles.reviewAuthor}>{r.author}</Text>
-                        <Text style={styles.reviewDate}>{r.date}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.stepTitle}>{step.title}</Text>
+                        {step.description ? (
+                          <Text style={styles.stepDesc}>{step.description}</Text>
+                        ) : null}
                       </View>
                     </View>
-                    <View style={styles.reviewStars}>
-                      <Text style={{ fontSize: 12 }}>⭐</Text>
-                      <Text style={{ fontSize: 12, fontWeight: 'bold', color: Colors.textPrimary }}>
-                        {r.rating.toFixed(1)}
-                      </Text>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          {activeTab === 'included' ? (
+            <View style={styles.tabBody}>
+              {(serviceDetail?.features ?? []).length > 0 ? (
+                serviceDetail!.features.map((feat, idx) => (
+                  <View key={feat.featureId || idx} style={styles.featureRow}>
+                    <Ionicons
+                      name={feat.isIncluded !== false ? 'checkmark-circle' : 'close-circle'}
+                      size={18}
+                      color={feat.isIncluded !== false ? '#16A34A' : '#94A3B8'}
+                    />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.featureTitle}>{feat.title}</Text>
+                      {feat.description ? (
+                        <Text style={styles.stepDesc}>{feat.description}</Text>
+                      ) : null}
                     </View>
                   </View>
-                  <Text style={styles.reviewBody}>{r.text}</Text>
+                ))
+              ) : (
+                <Text style={styles.bodyText}>{description || serviceTitle}</Text>
+              )}
+            </View>
+          ) : null}
+
+          {activeTab === 'notes' ? (
+            <View style={styles.tabBody}>
+              {(serviceDetail?.instructions ?? []).map((inst, idx) => (
+                <View key={inst.instructionId || idx} style={styles.featureRow}>
+                  <Ionicons name="information-circle-outline" size={18} color={PRIMARY_BLUE} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.featureTitle}>{inst.title}</Text>
+                    {inst.description ? (
+                      <Text style={styles.stepDesc}>{inst.description}</Text>
+                    ) : null}
+                  </View>
                 </View>
               ))}
+              {serviceDetail?.cancellationPolicy ? (
+                <View style={styles.policyBox}>
+                  <Text style={styles.subHeading}>{t('cancellationPolicy')}</Text>
+                  <Text style={styles.stepDesc}>{serviceDetail.cancellationPolicy}</Text>
+                </View>
+              ) : null}
             </View>
-          )}
-
-          {/* Hourly Duration Selector (30m, 60m, 90m, 120m) */}
-          <DurationSelector
-            selectedMinutes={selectedDuration}
-            onSelect={(plan) => setSelectedDuration(plan.minutes)}
-          />
-
-          {/* Sub-services / Customization */}
-          {loading ? (
-            <ActivityIndicator color={Colors.primary} style={{ marginTop: 20 }} />
-          ) : error ? (
-            <View style={{ alignItems: 'center', marginTop: 20 }}>
-              <Text style={{ color: Colors.error, marginBottom: 10 }}>{error}</Text>
-              <Pressable onPress={() => refetchSubServices()}>
-                <Text style={{ color: Colors.primary, fontWeight: 'bold' }}>Retry</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={styles.subServicesSection}>
-              <Text style={styles.subSectionTitle}>Select Service Options</Text>
-              {subServices.map((s) => (
-                <SubServiceCard
-                  key={s.subServiceId}
-                  item={s}
-                  selected={isSubServiceSelected(s.subServiceId)}
-                  onSelect={() => addSubService(s)}
-                  onRemove={() => removeSubService(s.subServiceId)}
-                  onAddonToggle={(addon) => toggleAddon(s.subServiceId, addon)}
-                  isAddonSelected={(addonId) => isAddonSelected(s.subServiceId, addonId)}
-                />
-              ))}
-            </View>
-          )}
+          ) : null}
         </View>
       </ScrollView>
 
-      {/* Bottom Sticky Action Bar */}
-      <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-        <TouchableOpacity style={styles.bookNowBtn} onPress={handleBookNow} activeOpacity={0.85}>
+      {/* Bottom Booking Action Bar */}
+      <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+        <View>
+          <Text style={styles.bottomTotalLabel}>{t('estimatedTotal')}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text style={styles.bottomTotalPrice}>
+              ₹{Math.round(displayTotalPayable).toLocaleString('en-IN')}
+            </Text>
+            {quoteLoading ? <ActivityIndicator size="small" color={PRIMARY_BLUE} /> : null}
+          </View>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.bookNowBtn, isServiceUnavailable && styles.bookNowBtnDisabled]}
+          onPress={handleBookNow}
+          disabled={isServiceUnavailable}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel={t('bookNow')}
+        >
           <Text style={styles.bookNowText}>
-            {itemCount > 0
-              ? `Book Now (${itemCount} selected · ₹${cart.subtotal.toLocaleString('en-IN')})`
-              : 'Book Now'}
+            {isServiceUnavailable ? t('currentlyUnavailable') : t('proceedToDateTime')}
           </Text>
         </TouchableOpacity>
       </View>
@@ -709,490 +682,405 @@ export default function ServiceDetailsScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#F8FAFC',
   },
-  scroll: {
-    paddingBottom: 20,
+  topSafeFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 99,
+  },
+  loadingScreen: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    padding: 24,
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: '#64748B',
+    textAlign: 'center',
+  },
+  primaryBtn: {
+    backgroundColor: PRIMARY_BLUE,
+    borderRadius: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  secondaryBtn: {
+    backgroundColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+  },
+  secondaryBtnText: {
+    color: '#0F172A',
+    fontWeight: '700',
+  },
+  topHeader: {
+    backgroundColor: PRIMARY_BLUE,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    gap: 10,
+  },
+  headerNavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  iconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerNavTitle: {
+    flex: 1,
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    textAlign: 'center',
+  },
+  headerRight: {
+    flexDirection: 'row',
+    gap: 8,
   },
   heroWrap: {
     width: '100%',
-    height: 280,
-    position: 'relative',
+    height: 210,
+    backgroundColor: '#EEF4FF',
   },
   heroImage: {
     width: '100%',
     height: '100%',
   },
-  heroGradient: {
-    ...StyleSheet.absoluteFill,
-  },
-  navBar: {
-    position: 'absolute',
-    left: Spacing.base,
-    right: Spacing.base,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  navBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(255,255,255,0.85)',
+  heroPlaceholder: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    ...Shadows.sm,
+    backgroundColor: '#EEF4FF',
   },
-  navRight: {
+  unavailableBanner: {
+    margin: 16,
+    marginBottom: 0,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
     flexDirection: 'row',
-    gap: 10,
+    alignItems: 'center',
+    gap: 8,
   },
-  navIcon: {
-    fontSize: 26,
-    color: Colors.textPrimary,
-    lineHeight: 28,
+  unavailableText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#B91C1C',
   },
-  navIconSmall: {
-    fontSize: 18,
-    color: Colors.textPrimary,
-  },
-
-  contentCard: {
+  sectionCard: {
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    marginTop: -24,
-    paddingHorizontal: Spacing.base,
-    paddingTop: Spacing.lg,
+    marginHorizontal: 16,
+    marginTop: 14,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   serviceTitle: {
-    fontFamily: Typography.fontFamily.bold,
     fontSize: 22,
-    color: Colors.textPrimary,
-    marginBottom: 6,
-  },
-  ratingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 12,
-  },
-  starWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-  },
-  starIcon: {
-    fontSize: 14,
-  },
-  starText: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: Typography.fontSize.sm,
-    color: Colors.textPrimary,
-  },
-  reviewCount: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: Typography.fontSize.xs,
-    color: Colors.textSecondary,
-  },
-
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: Spacing.lg,
-  },
-  currentPrice: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 24,
-    color: Colors.primary,
-  },
-  originalPrice: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: Typography.fontSize.base,
-    color: Colors.textMuted,
-    textDecorationLine: 'line-through',
-  },
-  discountBadge: {
-    backgroundColor: '#E0F2FE',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  discountText: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: Typography.fontSize.xs,
-    color: Colors.primary,
-  },
-
-  featureBadges: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: Spacing.lg,
-  },
-  featurePill: {
-    flex: 1,
-    backgroundColor: '#F8F9FC',
-    borderRadius: BorderRadius.md,
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#ECEFF3',
-  },
-  featureIcon: {
-    fontSize: 18,
-    marginBottom: 4,
-  },
-  featureTitle: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 11,
-    color: Colors.textPrimary,
-  },
-  featureSub: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 10,
-    color: Colors.textSecondary,
-  },
-
-  tabsRow: {
-    flexDirection: 'row',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F0F2F5',
-    marginBottom: Spacing.md,
-  },
-  tabItem: {
-    flex: 1,
-    paddingVertical: 12,
-    alignItems: 'center',
-    position: 'relative',
-  },
-  tabItemActive: {},
-  tabText: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: Typography.fontSize.sm,
-    color: Colors.textSecondary,
-  },
-  tabTextActive: {
-    color: Colors.primary,
-    fontFamily: Typography.fontFamily.bold,
-  },
-  tabIndicator: {
-    position: 'absolute',
-    bottom: -1,
-    height: 2.5,
-    width: '60%',
-    backgroundColor: Colors.primary,
-    borderRadius: 2,
-  },
-
-  checklistSection: {
-    gap: 10,
-    marginBottom: Spacing.lg,
-  },
-  checkItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  checkCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkMark: {
-    color: Colors.primary,
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  checkText: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: Typography.fontSize.sm,
-    color: Colors.textPrimary,
-  },
-
-  reviewsPlaceholder: {
-    padding: Spacing.md,
-    backgroundColor: '#F9FAFB',
-    borderRadius: BorderRadius.md,
-    marginBottom: Spacing.lg,
-  },
-  reviewPlaceholderText: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: Typography.fontSize.sm,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-  },
-
-  subServicesSection: {
-    marginTop: Spacing.sm,
-  },
-  subSectionTitle: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: Typography.fontSize.base,
-    color: Colors.textPrimary,
-    marginBottom: Spacing.md,
-  },
-  subCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    borderColor: '#ECEFF3',
-    padding: Spacing.md,
-    marginBottom: Spacing.md,
-    ...Shadows.sm,
-  },
-  subCardSelected: {
-    borderColor: Colors.primary,
-    backgroundColor: '#F8FAFF',
-  },
-  subCardHeader: {
-    flexDirection: 'row',
-    gap: 12,
-    alignItems: 'center',
-  },
-  subImage: {
-    width: 60,
-    height: 60,
-    borderRadius: 10,
-  },
-  subImagePlaceholder: {
-    width: 60,
-    height: 60,
-    borderRadius: 10,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  subInfo: {
-    flex: 1,
-  },
-  subName: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: Typography.fontSize.sm,
-    color: Colors.textPrimary,
-    marginBottom: 4,
-  },
-  subMeta: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: 4,
-  },
-  metaTag: {
-    backgroundColor: '#F3F4F6',
-    borderRadius: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  metaText: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 10,
-    color: Colors.textSecondary,
-  },
-  subPrice: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: Typography.fontSize.sm,
-    color: Colors.primary,
-  },
-  subAction: {},
-  addBtn: {
-    borderRadius: BorderRadius.md,
-    overflow: 'hidden',
-  },
-  addBtnGradient: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addBtnText: {
-    color: '#fff',
-    fontSize: 20,
-    lineHeight: 22,
-    fontWeight: 'bold',
-  },
-  removeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: BorderRadius.md,
-    backgroundColor: '#FEE2E2',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  removeBtnText: {
-    color: '#EF4444',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-
-  addonsSection: {
-    marginTop: Spacing.md,
-    paddingTop: Spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: '#F0F2F5',
-  },
-  addonsTitle: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: Typography.fontSize.xs,
-    color: Colors.textSecondary,
-    marginBottom: 8,
-  },
-  addonsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  addonChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-    borderRadius: BorderRadius.full,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    gap: 4,
-  },
-  addonChipSelected: {
-    backgroundColor: '#EFF6FF',
-    borderColor: Colors.primary,
-    borderWidth: 1,
-  },
-  addonCheck: {
-    color: Colors.primary,
-    fontSize: 12,
-    fontWeight: 'bold',
-  },
-  addonName: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: Typography.fontSize.xs,
-    color: Colors.textPrimary,
-  },
-  addonNameSelected: {
-    color: Colors.primary,
-    fontFamily: Typography.fontFamily.medium,
-  },
-  addonPrice: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: Typography.fontSize.xs,
-    color: Colors.primary,
-  },
-  addonPriceSelected: {
-    color: Colors.primary,
-  },
-
-  bottomBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: Spacing.base,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#F0F2F5',
-    ...Shadows.md,
-  },
-  bookNowBtn: {
-    height: 52,
-    backgroundColor: Colors.primary,
-    borderRadius: BorderRadius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...Shadows.blue,
-  },
-  bookNowText: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: Typography.fontSize.md,
-    color: '#FFFFFF',
+    fontWeight: '800',
+    color: '#0F172A',
   },
   serviceSubtitle: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 13,
-    color: Colors.textSecondary,
-    marginBottom: 8,
-  },
-  overviewSection: {
-    marginBottom: Spacing.lg,
-  },
-  overviewDescription: {
-    fontFamily: Typography.fontFamily.regular,
     fontSize: 13.5,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-    marginBottom: 14,
+    color: '#64748B',
+    marginTop: 4,
+    lineHeight: 19,
   },
-  trustRow: {
+  statsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    gap: 8,
+  },
+  priceValue: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: PRIMARY_BLUE,
+  },
+  metaBadges: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  metaPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EEF4FF',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  metaPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  quantityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  quantityLabel: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  stepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  stepperBtn: {
+    width: 38,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#EEF4FF',
+  },
+  stepperVal: {
+    minWidth: 36,
+    textAlign: 'center',
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  sectionTitle: {
+    fontSize: 15.5,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 10,
+  },
+  chipsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
-  trustBadge: {
-    backgroundColor: '#F0F9FF',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+  optionChip: {
     borderWidth: 1,
-    borderColor: '#BAE6FD',
-  },
-  trustText: {
-    fontSize: 11.5,
-    fontFamily: Typography.fontFamily.medium,
-    color: '#0369A1',
-  },
-  reviewsList: {
-    gap: 10,
-    marginBottom: Spacing.lg,
-  },
-  reviewCard: {
-    backgroundColor: '#F8F9FC',
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
     borderRadius: 12,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#ECEFF3',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 2,
   },
-  reviewHeader: {
+  optionChipSelected: {
+    borderColor: PRIMARY_BLUE,
+    backgroundColor: PRIMARY_BLUE,
+  },
+  optionChipTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  optionChipPrice: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  optionChipTitleSelected: {
+    color: '#FFFFFF',
+  },
+  packageRow: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    marginBottom: 8,
+    gap: 10,
   },
-  reviewAuthorRow: {
+  packageRowSelected: {
+    borderColor: PRIMARY_BLUE,
+    backgroundColor: '#EEF4FF',
+  },
+  packageTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  packageDesc: {
+    fontSize: 12.5,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  packageInclusions: {
+    fontSize: 12,
+    color: PRIMARY_BLUE,
+    marginTop: 4,
+    fontWeight: '600',
+  },
+  packagePrice: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  packageMins: {
+    fontSize: 11.5,
+    color: '#64748B',
+  },
+  tabsRow: {
     flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  tabPill: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
     alignItems: 'center',
+  },
+  tabPillActive: {
+    backgroundColor: PRIMARY_BLUE,
+  },
+  tabPillText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  tabPillTextActive: {
+    color: '#FFFFFF',
+  },
+  tabBody: {
     gap: 8,
   },
-  avatarCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: Colors.primary,
+  bodyText: {
+    fontSize: 13.5,
+    color: '#334155',
+    lineHeight: 20,
+  },
+  trustLine: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: PRIMARY_BLUE,
+  },
+  subHeading: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  stepRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  stepBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: '#EEF4FF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: {
-    color: '#fff',
-    fontWeight: 'bold',
+  stepBadgeText: {
     fontSize: 12,
+    fontWeight: '800',
+    color: PRIMARY_BLUE,
   },
-  reviewAuthor: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: 13,
-    color: Colors.textPrimary,
+  stepTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#0F172A',
   },
-  reviewDate: {
-    fontSize: 11,
-    color: Colors.textSecondary,
+  stepDesc: {
+    fontSize: 12.5,
+    color: '#64748B',
+    marginTop: 2,
+    lineHeight: 18,
   },
-  reviewStars: {
+  featureRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  featureTitle: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  policyBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginTop: 4,
+    gap: 4,
+  },
+  bottomBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingHorizontal: 16,
+    paddingTop: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'space-between',
+    gap: 12,
   },
-  reviewBody: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 12.5,
-    color: Colors.textSecondary,
-    lineHeight: 18,
+  bottomTotalLabel: {
+    fontSize: 11.5,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  bottomTotalPrice: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  bookNowBtn: {
+    flex: 1,
+    backgroundColor: PRIMARY_BLUE,
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 50,
+  },
+  bookNowBtnDisabled: {
+    backgroundColor: '#94A3B8',
+  },
+  bookNowText: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
 });
