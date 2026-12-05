@@ -19,9 +19,9 @@ export const queryKeys = {
 
   categories: () => ['categories'] as const,
 
-  services: () => ['services'] as const,
+  services: (pincode?: string) => ['services', pincode || 'all'] as const,
 
-  featuredServices: () => ['services', 'featured'] as const,
+  featuredServices: (pincode?: string) => ['services', 'featured', pincode || 'all'] as const,
 
   serviceDetail: (serviceId: string) => ['serviceDetail', serviceId] as const,
 

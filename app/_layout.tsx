@@ -25,7 +25,13 @@ import { LanguageProvider } from '../src/i18n';
 import { LocationProvider } from '../src/context/LocationContext';
 import { WalletProvider } from '../src/context/WalletContext';
 import { QueryProvider } from '../src/query/QueryProvider';
+import { useServiceCatalogSync } from '../src/hooks/useServiceCatalogSync';
 import '../global.css';
+
+function CatalogSyncBridge() {
+  useServiceCatalogSync();
+  return null;
+}
 
 SplashScreen.preventAutoHideAsync();
 
@@ -50,6 +56,7 @@ export default function RootLayout() {
 
   return (
     <QueryProvider>
+      <CatalogSyncBridge />
       <GestureHandlerRootView style={styles.root}>
         <SafeAreaProvider>
           <BottomSheetModalProvider>

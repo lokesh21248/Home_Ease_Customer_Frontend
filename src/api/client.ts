@@ -131,6 +131,8 @@ export interface Coupon {
 
 export interface BookableService {
   serviceId: string;
+  serviceCode?: string;
+  status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
   name: string;
   slug?: string;
   subtitle?: string;
@@ -140,14 +142,36 @@ export interface BookableService {
   bannerImageUrl?: string;
   basePrice?: number;
   startingPrice?: number;
+  mrp?: number | null;
   estimatedMinutes?: number;
+  minDurationMinutes?: number;
+  maxDurationMinutes?: number;
+  additionalIntervalMinutes?: number;
+  additionalIntervalPrice?: number;
+  gstPercentage?: number;
+  workerPayout?: number;
+  platformCommission?: number;
+  requireConfirmedQuote?: boolean;
   pricingType?: PricingType;
+  pricingVersion?: number;
   rating?: number;
   totalReviews?: number;
   isActive: boolean;
   isFeatured?: boolean;
   displayOrder?: number;
   bookingTypes?: ('INSTANT' | 'SCHEDULED')[] | string[];
+  instantBookingEnabled?: boolean;
+  scheduledBookingEnabled?: boolean;
+  advanceBookingDays?: number;
+  minNoticeMinutes?: number;
+  bufferDurationMinutes?: number;
+  cancellationPolicy?: string;
+  includedTasks?: string[];
+  excludedTasks?: string[];
+  equipmentRequirements?: string;
+  genderPreference?: 'ANY' | 'MALE' | 'FEMALE';
+  allPincodesEnabled?: boolean;
+  serviceableForPincode?: boolean;
   defaultSubServiceId?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -258,6 +282,11 @@ export interface BookingRequest {
   lockToken?: string;
   timeSlot?: string;
   scheduledDate?: string;
+  requestedDurationMinutes?: number;
+  expectedPricingVersion?: number;
+  quoteConfirmed?: boolean;
+  confirmedQuoteAmount?: number;
+  confirmedQuoteReference?: string;
 }
 
 export interface SlotWindow {
@@ -333,6 +362,13 @@ export interface Booking {
   paymentStatus: string;
   paymentMethod: string;
   createdAt: string;
+  serviceNameSnapshot?: string;
+  pricingVersion?: number;
+  pricingType?: PricingType;
+  durationMinutes?: number;
+  taxAmount?: number;
+  workerPayout?: number;
+  confirmedQuoteAmount?: number;
 }
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || BASE_URL;
@@ -340,8 +376,9 @@ export const API_URL = process.env.EXPO_PUBLIC_API_URL || BASE_URL;
 // ─── HTTP Client & Errors ───────────────────────────────────────────────────
 export class ApiError extends Error {
   public status: number;
-  /** Stable machine-readable server error code (e.g. WORKER_LOCATION_STALE), when the server sent one. */
+  /** Stable machine-readable server error code (e.g. PRICING_VERSION_MISMATCH), when the server sent one. */
   public code?: string;
+  public data?: any;
   public retryable?: boolean;
   public retryAfterSeconds?: number;
 
@@ -517,15 +554,16 @@ async function request<T>(
 
     if (!response.ok) {
       let message = `HTTP ${response.status}`;
+      let errorBody: any = null;
       try {
-        const data = await response.json();
-        if (data?.fieldErrors && typeof data.fieldErrors === 'object') {
-          const details = Object.entries(data.fieldErrors)
+        errorBody = await response.json();
+        if (errorBody?.fieldErrors && typeof errorBody.fieldErrors === 'object') {
+          const details = Object.entries(errorBody.fieldErrors)
             .map(([field, msg]) => `${field}: ${msg}`)
             .join('; ');
-          message = details ? `${data.message || 'Validation failed'}: ${details}` : (data.message || 'Validation failed');
+          message = details ? `${errorBody.message || 'Validation failed'}: ${details}` : (errorBody.message || 'Validation failed');
         } else {
-          message = data?.message || data?.error || message;
+          message = errorBody?.message || errorBody?.error || message;
         }
       } catch {
         // ignore JSON parse errors
@@ -537,7 +575,12 @@ async function request<T>(
           console.warn(`[API Error Details] ${endpoint} -> ${message}`);
         }
       }
-      throw new ApiError(response.status, message);
+      const apiErr = new ApiError(response.status, message);
+      if (errorBody && typeof errorBody === 'object') {
+        apiErr.code = errorBody.code || errorBody.error;
+        apiErr.data = errorBody;
+      }
+      throw apiErr;
     }
 
     // Handle 204 No Content
@@ -900,8 +943,10 @@ export const catalogApi = {
     return Array.isArray(res) ? res : [];
   },
 
-  getCategories: async (): Promise<BookableService[]> => {
-    const res = await request('/services', {}, false);
+  getCategories: async (pincode?: string): Promise<BookableService[]> => {
+    const cleanPin = (pincode || '').replace(/\D/g, '');
+    const suffix = cleanPin.length === 6 ? `?pincode=${encodeURIComponent(cleanPin)}` : '';
+    const res = await request(`/services${suffix}`, {}, false);
     return Array.isArray(res) ? res : [];
   },
 
@@ -925,24 +970,40 @@ export interface ResolvedServiceResponse {
 export interface ServiceQuoteRequest {
   quantity?: number;
   durationId?: string;
+  requestedDurationMinutes?: number;
   packageId?: string;
   subServiceId?: string;
   addons?: { addonId: string; quantity?: number }[];
   couponCode?: string;
+  pincode?: string;
 }
 
 export interface ServiceQuoteResponse {
   serviceId: string;
+  serviceName?: string;
   defaultSubServiceId: string;
+  pricingVersion?: number;
+  pricingType?: PricingType;
   quantity: number;
   unitPrice: number;
+  mrp?: number | null;
   baseSubtotal: number;
+  additionalDurationMinutes?: number;
+  additionalDurationCharge?: number;
   addonTotal: number;
   discountAmount: number;
   platformFee: number;
+  gstPercentage?: number;
   taxAmount: number;
+  workerPayout?: number;
+  platformCommission?: number;
   totalPayable: number;
   estimatedMinutes: number;
+  requireConfirmedQuote?: boolean;
+  quoteConfirmed?: boolean;
+  confirmedQuoteAmount?: number | null;
+  priceChanged?: boolean;
+  quotedAt?: string;
   couponApplied?: boolean;
   couponCode?: string | null;
   couponMessage?: string | null;
@@ -950,8 +1011,10 @@ export interface ServiceQuoteResponse {
 
 // ─── Services-Only Catalog API ────────────────────────────────────────────────
 export const servicesApi = {
-  getServices: async (): Promise<BookableService[]> => {
-    const res = await request('/services', {}, false);
+  getServices: async (pincode?: string): Promise<BookableService[]> => {
+    const cleanPin = (pincode || '').replace(/\D/g, '');
+    const suffix = cleanPin.length === 6 ? `?pincode=${encodeURIComponent(cleanPin)}` : '';
+    const res = await request(`/services${suffix}`, {}, false);
     return Array.isArray(res) ? res : [];
   },
 
@@ -1119,6 +1182,21 @@ export const bookingApi = {
     }
     if (data.holdId) scheduledPayload.holdId = data.holdId;
     if (data.lockToken) scheduledPayload.lockToken = data.lockToken;
+    if (data.requestedDurationMinutes && Number(data.requestedDurationMinutes) > 0) {
+      scheduledPayload.requestedDurationMinutes = Number(data.requestedDurationMinutes);
+    }
+    if (data.expectedPricingVersion && Number(data.expectedPricingVersion) > 0) {
+      scheduledPayload.expectedPricingVersion = Number(data.expectedPricingVersion);
+    }
+    if (typeof data.quoteConfirmed === 'boolean') {
+      scheduledPayload.quoteConfirmed = data.quoteConfirmed;
+    }
+    if (data.confirmedQuoteAmount !== undefined && data.confirmedQuoteAmount !== null) {
+      scheduledPayload.confirmedQuoteAmount = Number(data.confirmedQuoteAmount);
+    }
+    if (data.confirmedQuoteReference) {
+      scheduledPayload.confirmedQuoteReference = data.confirmedQuoteReference;
+    }
 
     if (data.isForFriend) {
       scheduledPayload.isForFriend = true;
@@ -1313,6 +1391,21 @@ export const bookingApi = {
     if (data.lockToken) cleanedPayload.lockToken = data.lockToken;
     if (data.timeSlot) cleanedPayload.timeSlot = data.timeSlot;
     if (data.scheduledDate) cleanedPayload.scheduledDate = data.scheduledDate;
+    if (data.requestedDurationMinutes && Number(data.requestedDurationMinutes) > 0) {
+      cleanedPayload.requestedDurationMinutes = Number(data.requestedDurationMinutes);
+    }
+    if (data.expectedPricingVersion && Number(data.expectedPricingVersion) > 0) {
+      cleanedPayload.expectedPricingVersion = Number(data.expectedPricingVersion);
+    }
+    if (typeof data.quoteConfirmed === 'boolean') {
+      cleanedPayload.quoteConfirmed = data.quoteConfirmed;
+    }
+    if (data.confirmedQuoteAmount !== undefined && data.confirmedQuoteAmount !== null) {
+      cleanedPayload.confirmedQuoteAmount = Number(data.confirmedQuoteAmount);
+    }
+    if (data.confirmedQuoteReference) {
+      cleanedPayload.confirmedQuoteReference = data.confirmedQuoteReference;
+    }
 
     if (data.isForFriend) {
       cleanedPayload.isForFriend = true;
@@ -1942,6 +2035,8 @@ export interface ServiceAvailabilityInfo {
 
 export interface DynamicServiceDetail {
   serviceId: string;
+  serviceCode?: string;
+  status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
   serviceName: string;
   name?: string;
   slug?: string;
@@ -1955,13 +2050,32 @@ export interface DynamicServiceDetail {
   totalReviews: number;
   startingPrice: number;
   basePrice?: number;
+  mrp?: number | null;
   estimatedMinutes?: number;
+  minDurationMinutes?: number;
+  maxDurationMinutes?: number;
+  additionalIntervalMinutes?: number;
+  additionalIntervalPrice?: number;
+  gstPercentage?: number;
+  requireConfirmedQuote?: boolean;
   pricingType?: PricingType;
+  pricingVersion?: number;
   isActive?: boolean;
   isFeatured?: boolean;
   displayOrder?: number;
   defaultSubServiceId?: string;
   bookingTypes: string[];
+  instantBookingEnabled?: boolean;
+  scheduledBookingEnabled?: boolean;
+  advanceBookingDays?: number;
+  minNoticeMinutes?: number;
+  bufferDurationMinutes?: number;
+  includedTasks?: string[];
+  excludedTasks?: string[];
+  equipmentRequirements?: string;
+  genderPreference?: 'ANY' | 'MALE' | 'FEMALE';
+  allPincodesEnabled?: boolean;
+  serviceableForPincode?: boolean;
   cancellationPolicy: string;
   serviceAvailability: ServiceAvailabilityInfo;
   durations: ServiceDurationItem[];

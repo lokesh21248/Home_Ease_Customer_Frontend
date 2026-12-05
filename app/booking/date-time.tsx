@@ -75,15 +75,31 @@ export default function DateTimeScreen() {
   const { cart, setSlot, setBookingType, setActiveHold } = useCart();
   const userLoc = useUserLocation();
 
-  const initialMode =
-    String(routeParams.bookingType || '').toUpperCase() === 'SCHEDULED'
-      ? 'SCHEDULED'
-      : String(routeParams.bookingType || '').toUpperCase() === 'INSTANT'
-      ? 'INSTANT'
-      : cart.bookingType || 'INSTANT';
+  const selectedSvc = cart.selectedService || cart.category;
+  const bookingTypesArr = Array.isArray(selectedSvc?.bookingTypes)
+    ? selectedSvc.bookingTypes.map((b) => String(b).toUpperCase())
+    : ['INSTANT', 'SCHEDULED'];
+  const supportsInstant =
+    selectedSvc?.instantBookingEnabled !== false && bookingTypesArr.includes('INSTANT');
+  const supportsScheduled =
+    selectedSvc?.scheduledBookingEnabled !== false && bookingTypesArr.includes('SCHEDULED');
+  const advanceBookingDays = Math.max(1, Number(selectedSvc?.advanceBookingDays ?? 14));
+  const minNoticeMinutes = Math.max(0, Number(selectedSvc?.minNoticeMinutes ?? 30));
+
+  const initialMode: 'INSTANT' | 'SCHEDULED' = (() => {
+    const req = String(routeParams.bookingType || cart.bookingType || '').toUpperCase();
+    if (req === 'SCHEDULED' && supportsScheduled) return 'SCHEDULED';
+    if (req === 'INSTANT' && supportsInstant) return 'INSTANT';
+    return supportsInstant ? 'INSTANT' : 'SCHEDULED';
+  })();
 
   // Mode state: 'INSTANT' or 'SCHEDULED'
   const [mode, setMode] = useState<'INSTANT' | 'SCHEDULED'>(initialMode);
+
+  useEffect(() => {
+    if (mode === 'INSTANT' && !supportsInstant && supportsScheduled) setMode('SCHEDULED');
+    if (mode === 'SCHEDULED' && !supportsScheduled && supportsInstant) setMode('INSTANT');
+  }, [mode, supportsInstant, supportsScheduled]);
 
   // --- Instant Booking State ---
   const [nearbyWorkers, setNearbyWorkers] = useState<NearbyWorker[]>([]);
@@ -168,7 +184,7 @@ export default function DateTimeScreen() {
     const fetchDates = async () => {
       setDatesLoading(true);
       try {
-        const dates = await bookingApi.getAvailableDates(serviceId, subServiceId, 14);
+        const dates = await bookingApi.getAvailableDates(serviceId, subServiceId, advanceBookingDays);
         if (mounted && dates.length > 0) {
           setAvailableDates(dates);
           const firstAvailable = dates.find((d) => d.available) || dates[0];
@@ -298,7 +314,7 @@ export default function DateTimeScreen() {
         if (mounted) {
           const mapped: AvailableSlot[] = slots.map((s) => ({
             ...s,
-            available: s.available && isSlotValidForDate(s.time, selectedDateStr),
+            available: s.available && isSlotValidForDate(s.time, selectedDateStr, minNoticeMinutes),
           }));
           setAvailableSlots(mapped);
           const firstOpen = mapped.find((s) => s.available);
@@ -338,8 +354,8 @@ export default function DateTimeScreen() {
       setSlot(slotObj, now.toISOString().split('T')[0]);
       router.push('/booking/summary');
     } else {
-      if (!selectedSlotTime || !isSlotValidForDate(selectedSlotTime, selectedDateStr)) {
-        alert('Please select an available time slot at least 30 minutes in advance.');
+      if (!selectedSlotTime || !isSlotValidForDate(selectedSlotTime, selectedDateStr, minNoticeMinutes)) {
+        alert(`Please select an available time slot at least ${minNoticeMinutes} minutes in advance.`);
         return;
       }
       setBookingType('SCHEDULED');
@@ -382,6 +398,7 @@ export default function DateTimeScreen() {
 
           <View style={styles.toggleRow}>
             {/* Instant Booking Tab */}
+            {supportsInstant && (
             <TouchableOpacity
               activeOpacity={0.85}
               style={[
@@ -414,8 +431,10 @@ export default function DateTimeScreen() {
                 <Text style={styles.modeFooterText}>Doorstep service now</Text>
               </View>
             </TouchableOpacity>
+            )}
 
             {/* Scheduled Booking Tab */}
+            {supportsScheduled && (
             <TouchableOpacity
               activeOpacity={0.85}
               style={[
@@ -440,9 +459,10 @@ export default function DateTimeScreen() {
               </Text>
               <Text style={styles.modeDesc}>Pick date & slot</Text>
               <View style={styles.modeFooter}>
-                <Text style={styles.modeFooterText}>Up to 14 days ahead</Text>
+                <Text style={styles.modeFooterText}>Up to {advanceBookingDays} days ahead</Text>
               </View>
             </TouchableOpacity>
+            )}
           </View>
         </View>
 

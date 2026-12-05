@@ -70,6 +70,7 @@ export default function ServiceDetailsScreen() {
   const [selectedPackage, setSelectedPackage] = useState<ServicePackageItem | null>(null);
   const [selectedLegacySub, setSelectedLegacySub] = useState<SubService | null>(null);
   const [selectedAddons, setSelectedAddons] = useState<Addon[]>([]);
+  const [selectedIntervalMinutes, setSelectedIntervalMinutes] = useState<number | null>(null);
   const [quote, setQuote] = useState<ServiceQuoteResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
 
@@ -109,6 +110,21 @@ export default function ServiceDetailsScreen() {
         .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.minutes - b.minutes),
     [serviceDetail?.durations]
   );
+
+  const intervalDurationOptions = useMemo(() => {
+    if (!serviceDetail || durations.length > 0) return [];
+    const minDur = Number(serviceDetail.minDurationMinutes || serviceDetail.estimatedMinutes || 60);
+    const maxDur = Number(serviceDetail.maxDurationMinutes || minDur);
+    const step = Math.max(15, Number(serviceDetail.additionalIntervalMinutes || 30));
+    if (!(maxDur > minDur) || (serviceDetail.pricingType !== 'HOURLY' && !serviceDetail.additionalIntervalPrice)) {
+      return [];
+    }
+    const opts: number[] = [];
+    for (let m = minDur; m <= maxDur && opts.length < 12; m += step) {
+      opts.push(m);
+    }
+    return opts.length > 1 ? opts : [];
+  }, [serviceDetail, durations.length]);
 
   const packages = useMemo(
     () =>
@@ -153,6 +169,9 @@ export default function ServiceDetailsScreen() {
     if (durations.length > 0 && !selectedDuration) {
       setSelectedDuration(durations.find((d) => d.isPopular) || durations[0]);
     }
+    if (intervalDurationOptions.length > 0 && selectedIntervalMinutes === null) {
+      setSelectedIntervalMinutes(intervalDurationOptions[0]);
+    }
     if (packages.length > 0 && !selectedPackage) {
       setSelectedPackage(null); // Packages remain opt-in unless chosen
     }
@@ -170,6 +189,7 @@ export default function ServiceDetailsScreen() {
       .quoteService(serviceId, {
         quantity,
         durationId: selectedDuration?.durationId,
+        requestedDurationMinutes: selectedDuration?.minutes ?? selectedIntervalMinutes ?? undefined,
         packageId: selectedPackage?.packageId,
         subServiceId: selectedLegacySub?.subServiceId,
         addons: selectedAddons.map((a) => ({ addonId: a.addonId, quantity: 1 })),
@@ -192,6 +212,8 @@ export default function ServiceDetailsScreen() {
     serviceDetail,
     quantity,
     selectedDuration?.durationId,
+    selectedDuration?.minutes,
+    selectedIntervalMinutes,
     selectedPackage?.packageId,
     selectedLegacySub?.subServiceId,
     selectedAddons,
@@ -235,8 +257,10 @@ export default function ServiceDetailsScreen() {
   const estimatedMinutes = Number(
     selectedPackage?.durationMins ??
       selectedDuration?.minutes ??
+      selectedIntervalMinutes ??
       selectedLegacySub?.estimatedMins ??
       quote?.estimatedMinutes ??
+      serviceDetail?.minDurationMinutes ??
       serviceDetail?.estimatedMinutes ??
       60
   );
@@ -244,12 +268,15 @@ export default function ServiceDetailsScreen() {
     quote?.totalPayable ?? baseUnitPrice * quantity + addonsSum
   );
 
-  const isServiceUnavailable = serviceDetail?.isActive === false;
+  const isServiceUnavailable = serviceDetail?.isActive === false || serviceDetail?.status === 'DRAFT' || serviceDetail?.status === 'ARCHIVED';
   const bookingTypes =
     Array.isArray(serviceDetail?.bookingTypes) && serviceDetail.bookingTypes.length > 0
       ? serviceDetail.bookingTypes.map((bt) => String(bt).toUpperCase())
-      : ['INSTANT', 'SCHEDULED'];
-  const supportsInstant = bookingTypes.includes('INSTANT');
+      : [
+          ...(serviceDetail?.instantBookingEnabled !== false ? ['INSTANT'] : []),
+          ...(serviceDetail?.scheduledBookingEnabled !== false ? ['SCHEDULED'] : []),
+        ];
+  const supportsInstant = serviceDetail?.instantBookingEnabled !== false && bookingTypes.includes('INSTANT');
 
   const toggleAddon = (addon: Addon) => {
     setSelectedAddons((prev) =>
@@ -279,8 +306,11 @@ export default function ServiceDetailsScreen() {
       quantity,
       unitPrice: baseUnitPrice,
       estimatedMinutes,
+      requestedDurationMinutes: selectedDuration?.minutes ?? selectedIntervalMinutes ?? estimatedMinutes,
+      pricingVersion: quote?.pricingVersion ?? serviceDetail.pricingVersion ?? 1,
+      requireConfirmedQuote: Boolean(quote?.requireConfirmedQuote ?? serviceDetail.requireConfirmedQuote ?? serviceDetail.pricingType === 'STARTING_FROM'),
       durationId: selectedDuration?.durationId,
-      durationLabel: selectedDuration?.label,
+      durationLabel: selectedDuration?.label || (selectedIntervalMinutes ? `${selectedIntervalMinutes} Mins` : undefined),
       packageId: selectedPackage?.packageId,
       packageName: selectedPackage?.name,
       subService: selectedLegacySub || undefined,
@@ -296,8 +326,11 @@ export default function ServiceDetailsScreen() {
       quantity,
       unitPrice: baseUnitPrice,
       estimatedMinutes,
+      requestedDurationMinutes: selectedDuration?.minutes ?? selectedIntervalMinutes ?? estimatedMinutes,
+      pricingVersion: quote?.pricingVersion ?? serviceDetail.pricingVersion ?? 1,
+      requireConfirmedQuote: Boolean(quote?.requireConfirmedQuote ?? serviceDetail.requireConfirmedQuote ?? serviceDetail.pricingType === 'STARTING_FROM'),
       durationId: selectedDuration?.durationId,
-      durationLabel: selectedDuration?.label,
+      durationLabel: selectedDuration?.label || (selectedIntervalMinutes ? `${selectedIntervalMinutes} Mins` : undefined),
       packageId: selectedPackage?.packageId,
       packageName: selectedPackage?.name,
       subService: selectedLegacySub || undefined,
@@ -488,6 +521,37 @@ export default function ServiceDetailsScreen() {
           </View>
         ) : null}
 
+        {/* Dynamic Hourly / Interval Duration Selection */}
+        {durations.length === 0 && intervalDurationOptions.length > 1 ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>{t('selectDuration')}</Text>
+            <View style={styles.chipsWrap}>
+              {intervalDurationOptions.map((mins) => {
+                const selected = (selectedIntervalMinutes ?? intervalDurationOptions[0]) === mins;
+                const minDur = Number(serviceDetail?.minDurationMinutes || serviceDetail?.estimatedMinutes || 60);
+                const stepMins = Math.max(15, Number(serviceDetail?.additionalIntervalMinutes || 30));
+                const stepPrice = Number(serviceDetail?.additionalIntervalPrice || 0);
+                const steps = Math.max(0, Math.ceil((mins - minDur) / stepMins));
+                const estPrice = Math.round(Number(serviceDetail?.basePrice ?? serviceDetail?.startingPrice ?? 0) + steps * stepPrice);
+                return (
+                  <Pressable
+                    key={mins}
+                    style={[styles.optionChip, selected && styles.optionChipSelected]}
+                    onPress={() => setSelectedIntervalMinutes(mins)}
+                  >
+                    <Text style={[styles.optionChipTitle, selected && styles.optionChipTitleSelected]}>
+                      {mins} {t('mins')}
+                    </Text>
+                    <Text style={[styles.optionChipPrice, selected && styles.optionChipTitleSelected]}>
+                      ₹{estPrice}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {/* Backend Packages (only if configured) */}
         {packages.length > 0 ? (
           <View style={styles.sectionCard}>
@@ -646,6 +710,21 @@ export default function ServiceDetailsScreen() {
                     </View>
                   </View>
                 ))
+              ) : ((serviceDetail?.includedTasks?.length ?? 0) > 0 || (serviceDetail?.excludedTasks?.length ?? 0) > 0) ? (
+                <View style={{ gap: 8 }}>
+                  {(serviceDetail?.includedTasks ?? []).map((task, idx) => (
+                    <View key={`inc-${idx}`} style={styles.featureRow}>
+                      <Ionicons name="checkmark-circle" size={18} color="#16A34A" />
+                      <Text style={[styles.featureTitle, { flex: 1 }]}>{task}</Text>
+                    </View>
+                  ))}
+                  {(serviceDetail?.excludedTasks ?? []).map((task, idx) => (
+                    <View key={`exc-${idx}`} style={styles.featureRow}>
+                      <Ionicons name="close-circle" size={18} color="#94A3B8" />
+                      <Text style={[styles.stepDesc, { flex: 1 }]}>{task}</Text>
+                    </View>
+                  ))}
+                </View>
               ) : (
                 <Text style={styles.bodyText}>{description || serviceTitle}</Text>
               )}

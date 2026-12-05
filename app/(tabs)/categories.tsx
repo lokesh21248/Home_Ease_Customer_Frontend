@@ -20,6 +20,7 @@ import { CartSummaryBar } from '../../src/components/common/CartSummaryBar';
 import { getHeaderTopPadding, getScrollBottomPadding } from '../../src/constants/layout';
 import { useCart } from '../../src/context/CartContext';
 import { useServices } from '../../src/hooks/useServices';
+import { useUserLocation } from '../../src/hooks/useUserLocation';
 import { useLanguage } from '../../src/i18n';
 
 const HORIZONTAL_PADDING = 16;
@@ -47,6 +48,8 @@ export default function AllServicesScreen() {
   const { bookingType: initialBookingType } = useLocalSearchParams<{ bookingType?: string }>();
   const { language, toggleLanguage, t } = useLanguage();
   const { cart, addServiceToCart, removeServiceFromCart, isServiceSelected } = useCart();
+  const userLoc = useUserLocation();
+  const activePincode = (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '');
 
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>(() => {
@@ -72,7 +75,7 @@ export default function AllServicesScreen() {
     isError,
     isRefetching,
     refetch,
-  } = useServices();
+  } = useServices(activePincode);
 
   const filteredServices = useMemo(() => {
     const q = search.trim().toLowerCase();

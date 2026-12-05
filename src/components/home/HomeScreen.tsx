@@ -15,6 +15,7 @@ import { CartSummaryBar } from '../common/CartSummaryBar';
 import { useServices, useFeaturedServices } from '../../hooks/useServices';
 import { useMyBookings } from '../../hooks/useMyBookings';
 import { useCart } from '../../context/CartContext';
+import { useUserLocation } from '../../hooks/useUserLocation';
 import { queryClient } from '../../query/queryClient';
 import { queryKeys } from '../../query/queryKeys';
 import { getScrollBottomPadding } from '../../constants/layout';
@@ -25,6 +26,8 @@ const PRIMARY_BLUE = '#155EEF';
 export function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { cart } = useCart();
+  const userLoc = useUserLocation();
+  const activePincode = (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '');
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -33,7 +36,7 @@ export function HomeScreen() {
     isLoading: isServicesLoading,
     isError: isServicesError,
     refetch: refetchServices,
-  } = useServices();
+  } = useServices(activePincode);
 
   const { data: featuredServices = [] } = useFeaturedServices();
   const { data: bookings = [] } = useMyBookings();
@@ -57,8 +60,7 @@ export function HomeScreen() {
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.services() }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.featuredServices() }),
+      queryClient.invalidateQueries({ queryKey: ['services'] }),
       queryClient.invalidateQueries({ queryKey: queryKeys.categories() }),
       queryClient.invalidateQueries({ queryKey: ['myBookings'] }),
     ]);

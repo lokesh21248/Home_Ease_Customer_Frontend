@@ -37,6 +37,8 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
     const name = String(svc.name || '').trim();
     if (!serviceId || !name) continue;
     if (svc.isActive === false) continue;
+    if (svc.status === 'DRAFT' || svc.status === 'ARCHIVED') continue;
+    if (svc.serviceableForPincode === false) continue;
 
     if (seenIds.has(serviceId)) continue;
     seenIds.add(serviceId);
@@ -49,13 +51,16 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
     const rawPrice = Number(svc.basePrice ?? svc.startingPrice ?? 0);
     const basePrice = Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : 0;
 
-    const rawMinutes = Number(svc.estimatedMinutes ?? 60);
+    const rawMinutes = Number(svc.minDurationMinutes ?? svc.estimatedMinutes ?? 60);
     const estimatedMinutes = Number.isFinite(rawMinutes) && rawMinutes > 0 ? Math.round(rawMinutes) : 60;
 
     const bookingTypes =
       Array.isArray(svc.bookingTypes) && svc.bookingTypes.length > 0
         ? svc.bookingTypes.map((bt) => String(bt).toUpperCase())
-        : ['INSTANT', 'SCHEDULED'];
+        : [
+            ...(svc.instantBookingEnabled !== false ? ['INSTANT'] : []),
+            ...(svc.scheduledBookingEnabled !== false ? ['SCHEDULED'] : []),
+          ];
 
     cleanList.push({
       ...svc,
@@ -73,7 +78,7 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
       isActive: true,
       isFeatured: Boolean(svc.isFeatured),
       displayOrder: Number.isFinite(Number(svc.displayOrder)) ? Number(svc.displayOrder) : 0,
-      bookingTypes,
+      bookingTypes: bookingTypes.length > 0 ? bookingTypes : ['INSTANT', 'SCHEDULED'],
       subServices: Array.isArray(svc.subServices) ? svc.subServices : [],
     });
   }
@@ -85,11 +90,13 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
   });
 }
 
-export function useServices() {
+export function useServices(pincode?: string) {
+  const cleanPin = (pincode || '').replace(/\D/g, '');
+  const activePin = cleanPin.length === 6 ? cleanPin : undefined;
   return useQuery<BookableService[]>({
-    queryKey: queryKeys.services(),
+    queryKey: queryKeys.services(activePin),
     queryFn: async () => {
-      const data = await servicesApi.getServices();
+      const data = await servicesApi.getServices(activePin);
       return sanitizeServices(data);
     },
     staleTime: 3 * 60 * 1000,

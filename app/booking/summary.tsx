@@ -112,6 +112,10 @@ export default function SummaryScreen() {
   } | null>(null);
   const [serverQuote, setServerQuote] = useState<ServiceQuoteResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteConfirmed, setQuoteConfirmed] = useState(Boolean(cart.items[0]?.quoteConfirmed));
+  const [expectedPricingVersion, setExpectedPricingVersion] = useState<number | undefined>(
+    cart.items[0]?.pricingVersion ?? cart.selectedService?.pricingVersion
+  );
 
   const primaryServiceId = cart.selectedService?.serviceId || cart.category?.serviceId || '';
   const primaryCartItem = cart.items[0];
@@ -136,17 +140,28 @@ export default function SummaryScreen() {
         .filter((a) => UUID_REGEX.test(a.addon.addonId))
         .map((a) => ({ addonId: a.addon.addonId, quantity: Math.max(1, Number(a.quantity) || 1) }));
 
+      const summaryPin = (
+        isForFriend ? recipientPincode : (cart.selectedAddress?.pincode || userLoc.address?.pincode || '')
+      ).replace(/\D/g, '');
       servicesApi
         .quoteService(targetId, {
           quantity: Math.max(1, Number(targetItem?.quantity) || 1),
           durationId: targetItem?.durationId,
+          requestedDurationMinutes:
+            targetItem?.requestedDurationMinutes || targetItem?.estimatedMinutes,
           packageId: targetItem?.packageId,
           subServiceId: targetItem?.legacySubServiceId,
           addons: addonInputs.length > 0 ? addonInputs : undefined,
           couponCode: cart.coupon?.code || undefined,
+          ...(summaryPin.length === 6 ? { pincode: summaryPin } : {}),
         })
         .then((res) => {
-          if (active) setServerQuote(res);
+          if (active) {
+            setServerQuote(res);
+            if (res?.pricingVersion) {
+              setExpectedPricingVersion(res.pricingVersion);
+            }
+          }
         })
         .catch(() => {
           if (active) setServerQuote(null);
@@ -552,6 +567,18 @@ export default function SummaryScreen() {
       }));
 
     const firstSelectedItem = cart.items[0];
+    const needsQuoteConfirm = Boolean(
+      serverQuote?.requireConfirmedQuote ||
+      firstSelectedItem?.requireConfirmedQuote ||
+      cart.selectedService?.pricingType === 'STARTING_FROM'
+    );
+    if (needsQuoteConfirm && !quoteConfirmed) {
+      Alert.alert(
+        'Confirm Quote Required',
+        'For Starting From services, please check the quote confirmation box in Bill Summary before placing your booking.'
+      );
+      return;
+    }
 
     const addons = cart.items.flatMap((i) =>
       i.selectedAddons
@@ -596,6 +623,15 @@ export default function SummaryScreen() {
       addressId: !guest && !isForFriend && cart.selectedAddress?.id ? cart.selectedAddress.id : undefined,
       isForFriend: Boolean(isForFriend),
       idempotencyKey: idempotencyKeyRef.current,
+      requestedDurationMinutes:
+        firstSelectedItem?.requestedDurationMinutes || firstSelectedItem?.estimatedMinutes,
+      expectedPricingVersion: serverQuote?.pricingVersion ?? expectedPricingVersion,
+      ...(needsQuoteConfirm
+        ? {
+            quoteConfirmed: true,
+            confirmedQuoteAmount: Number(serverQuote?.baseSubtotal ?? cart.subtotal),
+          }
+        : {}),
       ...(guest && !isForFriend && { recipientName: guestName.trim(), recipientPhone: guestPhone, recipientAddress: targetAddressLine }),
       ...(isForFriend && {
         recipientName: recipientName.trim(),
@@ -725,6 +761,40 @@ export default function SummaryScreen() {
     } catch (e: any) {
       if (e?.status === 401 || e?.status === 403) {
         Alert.alert('Booking session unavailable', 'Your cart is saved. Please try again.');
+        return;
+      }
+      const isPricingMismatch =
+        e?.status === 409 ||
+        e?.code === 'PRICING_VERSION_MISMATCH' ||
+        /pricing version mismatch|price has changed|stale pricing/i.test(e?.message || '');
+      if (isPricingMismatch) {
+        try {
+          const freshQuote = await servicesApi.quoteService(serviceId, {
+            quantity: Math.max(1, Number(firstSelectedItem?.quantity) || 1),
+            durationId: firstSelectedItem?.durationId,
+            requestedDurationMinutes:
+              firstSelectedItem?.requestedDurationMinutes || firstSelectedItem?.estimatedMinutes,
+            packageId: firstSelectedItem?.packageId,
+            subServiceId: firstSelectedItem?.legacySubServiceId,
+            addons: addons.length > 0 ? addons : undefined,
+            couponCode: cart.coupon?.code || undefined,
+            pincode: targetPincode,
+          });
+          setServerQuote(freshQuote);
+          if (freshQuote?.pricingVersion) {
+            setExpectedPricingVersion(freshQuote.pricingVersion);
+          }
+          idempotencyKeyRef.current = generateUUID();
+          Alert.alert(
+            'Price Updated',
+            `Service pricing updated to ₹${Math.round(freshQuote.totalPayable).toLocaleString('en-IN')} (v${freshQuote.pricingVersion || 'latest'}). Review your Bill Summary and tap Place Booking to confirm.`
+          );
+        } catch {
+          Alert.alert(
+            'Price Changed During Checkout',
+            e?.message || 'Service pricing changed recently. Please review and reconfirm.'
+          );
+        }
         return;
       }
       console.error('[BookingSummary] Booking submission error:', e);
@@ -1156,7 +1226,7 @@ export default function SummaryScreen() {
           )}
           {(serverQuote?.taxAmount ?? 0) > 0 && (
             <BillRow
-              label="Taxes & GST"
+              label={serverQuote?.gstPercentage ? `GST (${serverQuote.gstPercentage}%)` : 'Taxes & GST'}
               value={`₹${Math.round(serverQuote!.taxAmount).toLocaleString('en-IN')}`}
             />
           )}
@@ -1172,6 +1242,43 @@ export default function SummaryScreen() {
             value={`₹${Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')}`}
             highlight
           />
+          {(serverQuote?.requireConfirmedQuote ||
+            primaryCartItem?.requireConfirmedQuote ||
+            cart.selectedService?.pricingType === 'STARTING_FROM') && (
+            <Pressable
+              onPress={() => setQuoteConfirmed((v) => !v)}
+              style={{
+                marginTop: 12,
+                padding: 12,
+                borderRadius: 10,
+                borderWidth: 1,
+                borderColor: quoteConfirmed ? '#155EEF' : '#F59E0B',
+                backgroundColor: quoteConfirmed ? '#EFF6FF' : '#FFFBEB',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <View
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: 5,
+                  borderWidth: 1.5,
+                  borderColor: quoteConfirmed ? '#155EEF' : '#D97706',
+                  backgroundColor: quoteConfirmed ? '#155EEF' : '#FFFFFF',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {quoteConfirmed ? <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>✓</Text> : null}
+              </View>
+              <Text style={{ flex: 1, fontSize: 12, color: '#1E293B', lineHeight: 17 }}>
+                I confirm the Starting From base quote of ₹
+                {Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')} (final scope confirmed before work begins).
+              </Text>
+            </Pressable>
+          )}
         </SectionCard>
       </ScrollView>
 

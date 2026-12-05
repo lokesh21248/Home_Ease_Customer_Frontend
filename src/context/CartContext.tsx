@@ -26,8 +26,15 @@ export interface CartServiceItem {
   serviceName: string;
   imageUrl?: string;
   pricingType?: PricingType;
+  pricingVersion?: number;
   unitPrice: number;
+  mrp?: number | null;
+  gstPercentage?: number;
   estimatedMinutes: number;
+  requestedDurationMinutes?: number;
+  requireConfirmedQuote?: boolean;
+  quoteConfirmed?: boolean;
+  confirmedQuoteAmount?: number;
   quantity: number;
   durationId?: string;
   durationLabel?: string;
@@ -47,6 +54,11 @@ export interface SelectServiceOptions {
   quantity?: number;
   unitPrice?: number;
   estimatedMinutes?: number;
+  requestedDurationMinutes?: number;
+  pricingVersion?: number;
+  requireConfirmedQuote?: boolean;
+  quoteConfirmed?: boolean;
+  confirmedQuoteAmount?: number;
   durationId?: string;
   durationLabel?: string;
   packageId?: string;
@@ -207,8 +219,15 @@ function buildCartItem(
     serviceName: service.name,
     imageUrl: service.imageUrl,
     pricingType: service.pricingType,
+    pricingVersion: options?.pricingVersion ?? service.pricingVersion ?? 1,
     unitPrice: Number.isFinite(unitPrice) && unitPrice >= 0 ? unitPrice : 0,
+    mrp: service.mrp ?? null,
+    gstPercentage: service.gstPercentage,
     estimatedMinutes: Number.isFinite(estimatedMinutes) && estimatedMinutes > 0 ? estimatedMinutes : 60,
+    requestedDurationMinutes: options?.requestedDurationMinutes,
+    requireConfirmedQuote: options?.requireConfirmedQuote ?? service.requireConfirmedQuote ?? service.pricingType === 'STARTING_FROM',
+    quoteConfirmed: options?.quoteConfirmed,
+    confirmedQuoteAmount: options?.confirmedQuoteAmount,
     quantity: Math.max(1, Number(options?.quantity) || 1),
     durationId: options?.durationId,
     durationLabel: options?.durationLabel,

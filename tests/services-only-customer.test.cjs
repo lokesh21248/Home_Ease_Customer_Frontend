@@ -88,3 +88,31 @@ test('Customer supports direct Add-to-Cart without fake images, fake reviews, or
   assert.equal(track.includes('17.4485'), false);
   assert.equal(track.includes('78.3748'), false);
 });
+
+test('Customer app supports pincode filtering, hourly intervals, STARTING_FROM gate, 409 reconfirmation, and STOMP sync', () => {
+  const home = readRel('src/components/home/HomeScreen.tsx');
+  assert.equal(home.includes('useServices(activePincode)'), true);
+
+  const client = readRel('src/api/client.ts');
+  assert.equal(client.includes('expectedPricingVersion'), true);
+  assert.equal(client.includes('requestedDurationMinutes'), true);
+  assert.equal(client.includes('quoteConfirmed'), true);
+  assert.equal(client.includes('/services${suffix}'), true);
+
+  const detail = readRel('app/service/[id].tsx');
+  assert.equal(detail.includes('intervalDurationOptions'), true);
+  assert.equal(detail.includes('requireConfirmedQuote'), true);
+
+  const summary = readRel('app/booking/summary.tsx');
+  assert.equal(summary.includes('PRICING_VERSION_MISMATCH'), true);
+  assert.equal(summary.includes('expectedPricingVersion'), true);
+  assert.equal(summary.includes('quoteConfirmed'), true);
+
+  const dt = readRel('app/booking/date-time.tsx');
+  assert.equal(dt.includes('supportsInstant'), true);
+  assert.equal(dt.includes('supportsScheduled'), true);
+  assert.equal(dt.includes('advanceBookingDays'), true);
+
+  const syncHook = readRel('src/hooks/useServiceCatalogSync.ts');
+  assert.equal(syncHook.includes('/topic/services/updates'), true);
+});
