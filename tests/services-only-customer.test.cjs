@@ -115,4 +115,16 @@ test('Customer app supports pincode filtering, hourly intervals, STARTING_FROM g
 
   const syncHook = readRel('src/hooks/useServiceCatalogSync.ts');
   assert.equal(syncHook.includes('/topic/services/updates'), true);
+  assert.equal(syncHook.includes('/ws/websocket'), true);
+  assert.equal(syncHook.includes('/ws-tracking/websocket'), false);
+});
+
+test('Customer checkout prevents button lock, aligns pre-tax quote copy, and syncs multi-service cart checkout', () => {
+  const client = readRel('src/api/client.ts');
+  assert.equal(client.includes('servicePricingVersions?: Record<string, number>'), true);
+
+  const summary = readRel('app/booking/summary.tsx');
+  assert.equal(summary.includes('if (needsQuoteConfirm && !quoteConfirmed) {\n      setBookingLoading(false);\n      isSubmittingRef.current = false;') || summary.includes('if (needsQuoteConfirm && !quoteConfirmed) {\r\n      setBookingLoading(false);\r\n      isSubmittingRef.current = false;'), true);
+  assert.equal(summary.includes('servicePricingVersions:'), true);
+  assert.equal(summary.includes('serverQuote?.baseSubtotal ?? cart.subtotal'), true);
 });

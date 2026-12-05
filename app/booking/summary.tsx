@@ -573,6 +573,8 @@ export default function SummaryScreen() {
       cart.selectedService?.pricingType === 'STARTING_FROM'
     );
     if (needsQuoteConfirm && !quoteConfirmed) {
+      setBookingLoading(false);
+      isSubmittingRef.current = false;
       Alert.alert(
         'Confirm Quote Required',
         'For Starting From services, please check the quote confirmation box in Bill Summary before placing your booking.'
@@ -684,13 +686,18 @@ export default function SummaryScreen() {
           return;
         }
         await cartApi.clearCart().catch(() => null);
+        const servicePricingVersions: Record<string, number> = {};
         for (const item of cart.items) {
+          if (item.serviceId && item.pricingVersion != null) {
+            servicePricingVersions[item.serviceId] = Number(item.pricingVersion);
+          }
           await cartApi.addToCart({
             serviceId: item.serviceId,
             durationId: item.durationId,
             packageId: item.packageId,
             subServiceId: item.legacySubServiceId,
             quantity: Math.max(1, Number(item.quantity) || 1),
+            requestedDurationMinutes: item.requestedDurationMinutes || item.estimatedMinutes,
           });
         }
         const slotText = cart.selectedSlot?.time || '09:00 AM - 10:00 AM';
@@ -705,6 +712,16 @@ export default function SummaryScreen() {
           paymentMethod: cart.paymentMethod || 'COD',
           ...(cart.bookingType === 'SCHEDULED' ? { scheduledDate, timeSlot: slotText } : {}),
           ...(cart.coupon ? { couponCode: cart.coupon.code } : {}),
+          expectedPricingVersion: serverQuote?.pricingVersion ?? expectedPricingVersion,
+          servicePricingVersions: Object.keys(servicePricingVersions).length > 0 ? servicePricingVersions : undefined,
+          requestedDurationMinutes:
+            firstSelectedItem?.requestedDurationMinutes || firstSelectedItem?.estimatedMinutes,
+          ...(needsQuoteConfirm
+            ? {
+                quoteConfirmed: true,
+                confirmedQuoteAmount: Number(serverQuote?.baseSubtotal ?? cart.subtotal),
+              }
+            : {}),
           ...(isForFriend
             ? {
                 isForFriend: true,
@@ -1275,7 +1292,11 @@ export default function SummaryScreen() {
               </View>
               <Text style={{ flex: 1, fontSize: 12, color: '#1E293B', lineHeight: 17 }}>
                 I confirm the Starting From base quote of ₹
-                {Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')} (final scope confirmed before work begins).
+                {Math.round(serverQuote?.baseSubtotal ?? cart.subtotal).toLocaleString('en-IN')}
+                {Math.round(serverQuote?.taxAmount ?? 0) > 0
+                  ? ` (total incl. GST ₹${Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')})`
+                  : ''}{' '}
+                (final scope confirmed before work begins).
               </Text>
             </Pressable>
           )}

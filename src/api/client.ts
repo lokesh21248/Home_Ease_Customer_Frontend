@@ -2134,6 +2134,7 @@ export interface AddToServerCartRequest {
   packageId?: string;
   subServiceId?: string;
   quantity?: number;
+  requestedDurationMinutes?: number;
   notes?: string;
 }
 
@@ -2151,6 +2152,11 @@ export interface CheckoutFromCartPayload {
   recipientName?: string;
   recipientPhone?: string;
   idempotencyKey?: string;
+  expectedPricingVersion?: number;
+  requestedDurationMinutes?: number;
+  servicePricingVersions?: Record<string, number>;
+  quoteConfirmed?: boolean;
+  confirmedQuoteAmount?: number;
 }
 
 export const serviceDetailApi = {

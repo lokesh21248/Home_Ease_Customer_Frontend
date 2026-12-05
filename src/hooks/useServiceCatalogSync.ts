@@ -8,7 +8,7 @@ function resolveWsUrl(): string {
   const apiUrl = (process.env.EXPO_PUBLIC_API_URL || BASE_URL || '').trim();
   const root = apiUrl.replace(/\/api\/v1\/?$/i, '').replace(/\/$/, '');
   const wsProto = root.startsWith('https://') ? root.replace(/^https:/i, 'wss:') : root.replace(/^http:/i, 'ws:');
-  return `${wsProto}/ws-tracking/websocket`;
+  return `${wsProto}/ws/websocket`;
 }
 
 /**
