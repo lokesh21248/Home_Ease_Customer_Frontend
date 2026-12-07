@@ -115,7 +115,9 @@ test('Customer app supports pincode filtering, hourly intervals, STARTING_FROM g
 
   const syncHook = readRel('src/hooks/useServiceCatalogSync.ts');
   assert.equal(syncHook.includes('/topic/services/updates'), true);
-  assert.equal(syncHook.includes('/ws/websocket'), true);
+  assert.equal(syncHook.includes('TRACKING_WS_URL'), true);
+  assert.equal(syncHook.includes('getAuthHeaders'), true);
+  assert.equal(syncHook.includes('syncCatalogServiceUpdate') || syncHook.includes('syncRef.current'), true);
   assert.equal(syncHook.includes('/ws-tracking/websocket'), false);
 });
 
@@ -123,8 +125,20 @@ test('Customer checkout prevents button lock, aligns pre-tax quote copy, and syn
   const client = readRel('src/api/client.ts');
   assert.equal(client.includes('servicePricingVersions?: Record<string, number>'), true);
 
+  const layout = readRel('app/_layout.tsx');
+  const cartProviderIdx = layout.indexOf('<CartProvider>');
+  const syncBridgeIdx = layout.indexOf('<CatalogSyncBridge />');
+  assert.equal(cartProviderIdx >= 0 && syncBridgeIdx > cartProviderIdx, true, 'CatalogSyncBridge must be inside CartProvider');
+
   const summary = readRel('app/booking/summary.tsx');
-  assert.equal(summary.includes('if (needsQuoteConfirm && !quoteConfirmed) {\n      setBookingLoading(false);\n      isSubmittingRef.current = false;') || summary.includes('if (needsQuoteConfirm && !quoteConfirmed) {\r\n      setBookingLoading(false);\r\n      isSubmittingRef.current = false;'), true);
+  assert.equal(summary.includes('if (needsQuoteConfirm && !quoteConfirmed)'), true);
+  assert.equal(summary.includes('finally {\n      isSubmittingRef.current = false;\n      setBookingLoading(false);') || summary.includes('finally {\r\n      isSubmittingRef.current = false;\r\n      setBookingLoading(false);'), true);
+  assert.equal(summary.includes('disabled={!quoteConfirmed}'), false, 'Checkout button must never stay disabled on STARTING_FROM');
   assert.equal(summary.includes('servicePricingVersions:'), true);
-  assert.equal(summary.includes('serverQuote?.baseSubtotal ?? cart.subtotal'), true);
+  assert.equal(summary.includes('singleItemConfirmedUnitQuote'), true);
+  assert.equal(summary.includes('cartConfirmedSubtotalQuote'), true);
+  assert.equal(summary.includes('cart.catalogSyncSeq'), true);
+
+  const appConfig = readRel('app.config.ts');
+  assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(appConfig), false, 'app.config.ts must not contain hardcoded Google Maps API keys');
 });

@@ -31,6 +31,11 @@ import {
   servicesApi,
 } from '../../src/api/client';
 import { useCart } from '../../src/context/CartContext';
+import {
+  computeIntervalPriceForMinutes,
+  formatReadableDuration,
+  pickDefaultDurationOption,
+} from '../../src/services/durationPricing';
 import { useServiceDetail } from '../../src/hooks/useServiceDetail';
 import { BookingProgressBar } from '../../src/components/common/BookingProgressBar';
 import { useLanguage } from '../../src/i18n';
@@ -52,6 +57,7 @@ export default function ServiceDetailsScreen() {
     selectServiceForBooking,
     addServiceToCart,
     removeServiceFromCart,
+    updateItemDuration,
     isServiceSelected,
   } = useCart();
   const inCart = Boolean(serviceId && isServiceSelected(serviceId));
@@ -105,22 +111,32 @@ export default function ServiceDetailsScreen() {
   // Active durations, packages, legacy sub-services & addons
   const durations = useMemo(
     () =>
-      (serviceDetail?.durations ?? [])
+      ((serviceDetail?.durationOptions && serviceDetail.durationOptions.length > 0
+        ? serviceDetail.durationOptions
+        : serviceDetail?.durations) ?? [])
         .filter((d) => d && d.active !== false && Number(d.minutes) > 0)
         .sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.minutes - b.minutes),
-    [serviceDetail?.durations]
+    [serviceDetail]
   );
 
   const intervalDurationOptions = useMemo(() => {
     if (!serviceDetail || durations.length > 0) return [];
     const minDur = Number(serviceDetail.minDurationMinutes || serviceDetail.estimatedMinutes || 60);
     const maxDur = Number(serviceDetail.maxDurationMinutes || minDur);
-    const step = Math.max(15, Number(serviceDetail.additionalIntervalMinutes || 30));
-    if (!(maxDur > minDur) || (serviceDetail.pricingType !== 'HOURLY' && !serviceDetail.additionalIntervalPrice)) {
+    const step = Math.max(
+      15,
+      Number(serviceDetail.durationIntervalMinutes || serviceDetail.additionalIntervalMinutes || 30)
+    );
+    if (
+      !(maxDur > minDur) ||
+      (serviceDetail.pricingType !== 'HOURLY' &&
+        serviceDetail.pricingType !== 'BASE_PLUS_ADDITIONAL' &&
+        !serviceDetail.additionalIntervalPrice)
+    ) {
       return [];
     }
     const opts: number[] = [];
-    for (let m = minDur; m <= maxDur && opts.length < 12; m += step) {
+    for (let m = minDur; m <= maxDur && opts.length < 16; m += step) {
       opts.push(m);
     }
     return opts.length > 1 ? opts : [];
@@ -163,14 +179,44 @@ export default function ServiceDetailsScreen() {
     return Array.from(map.values());
   }, [serviceDetail, selectedLegacySub]);
 
-  // Select default options when loaded (without forcing one if none exist)
+  // Select default options when loaded and keep in sync when admin updates prices/durations
   useEffect(() => {
     if (!serviceDetail) return;
-    if (durations.length > 0 && !selectedDuration) {
-      setSelectedDuration(durations.find((d) => d.isPopular) || durations[0]);
+    if (durations.length > 0) {
+      const currentMatch = selectedDuration
+        ? durations.find((d) => d.durationId === selectedDuration.durationId)
+        : null;
+      if (!currentMatch) {
+        const picked = pickDefaultDurationOption(
+          durations.map((d) => ({
+            ...d,
+            label: formatReadableDuration(d.minutes),
+            active: d.active !== false,
+            displayOrder: d.displayOrder ?? 0,
+          })),
+          serviceDetail
+        );
+        const target = (picked && durations.find((d) => d.durationId === picked.durationId)) || durations[0];
+        setSelectedDuration(target);
+      } else if (
+        currentMatch.price !== selectedDuration?.price ||
+        currentMatch.minutes !== selectedDuration?.minutes ||
+        currentMatch.label !== selectedDuration?.label
+      ) {
+        setSelectedDuration(currentMatch);
+      }
+    } else if (selectedDuration) {
+      setSelectedDuration(null);
     }
-    if (intervalDurationOptions.length > 0 && selectedIntervalMinutes === null) {
-      setSelectedIntervalMinutes(intervalDurationOptions[0]);
+    if (intervalDurationOptions.length > 0) {
+      const preferred =
+        serviceDetail.defaultDurationMinutes &&
+        intervalDurationOptions.includes(serviceDetail.defaultDurationMinutes)
+          ? serviceDetail.defaultDurationMinutes
+          : intervalDurationOptions[0];
+      if (selectedIntervalMinutes === null || !intervalDurationOptions.includes(selectedIntervalMinutes)) {
+        setSelectedIntervalMinutes(preferred);
+      }
     }
     if (packages.length > 0 && !selectedPackage) {
       setSelectedPackage(null); // Packages remain opt-in unless chosen
@@ -178,7 +224,17 @@ export default function ServiceDetailsScreen() {
     if (legacySubServices.length > 1 && !selectedLegacySub) {
       setSelectedLegacySub(legacySubServices[0]);
     }
-  }, [serviceDetail, durations, packages.length, legacySubServices, selectedDuration, selectedPackage, selectedLegacySub]);
+  }, [
+    serviceDetail,
+    durations,
+    intervalDurationOptions,
+    packages.length,
+    legacySubServices,
+    selectedDuration,
+    selectedIntervalMinutes,
+    selectedPackage,
+    selectedLegacySub,
+  ]);
 
   // Fetch authoritative quote from backend whenever pricing configuration changes
   useEffect(() => {
@@ -245,9 +301,15 @@ export default function ServiceDetailsScreen() {
     return '';
   }, [serviceDetail, image]);
 
+  const intervalComputedPrice = useMemo(() => {
+    if (durations.length > 0 || !selectedIntervalMinutes || !serviceDetail) return null;
+    return computeIntervalPriceForMinutes(selectedIntervalMinutes, serviceDetail);
+  }, [durations.length, selectedIntervalMinutes, serviceDetail]);
+
   const baseUnitPrice = Number(
     selectedPackage?.price ??
       selectedDuration?.price ??
+      intervalComputedPrice ??
       selectedLegacySub?.basePrice ??
       serviceDetail?.basePrice ??
       serviceDetail?.startingPrice ??
@@ -296,6 +358,32 @@ export default function ServiceDetailsScreen() {
     }
   };
 
+  const handleSelectDurationCard = (dur: ServiceDurationItem) => {
+    setSelectedDuration(dur);
+    if (serviceDetail && inCart) {
+      updateItemDuration({
+        serviceId: serviceDetail.serviceId,
+        durationId: dur.durationId,
+        durationLabel: formatReadableDuration(dur.minutes),
+        requestedDurationMinutes: dur.minutes,
+        unitPrice: Number(dur.price),
+      });
+    }
+  };
+
+  const handleSelectIntervalMinutes = (mins: number, priceVal: number) => {
+    setSelectedIntervalMinutes(mins);
+    if (serviceDetail && inCart) {
+      updateItemDuration({
+        serviceId: serviceDetail.serviceId,
+        durationId: undefined,
+        durationLabel: formatReadableDuration(mins),
+        requestedDurationMinutes: mins,
+        unitPrice: priceVal,
+      });
+    }
+  };
+
   const handleToggleAddToCart = () => {
     if (!serviceDetail || isServiceUnavailable) return;
     if (inCart) {
@@ -310,7 +398,11 @@ export default function ServiceDetailsScreen() {
       pricingVersion: quote?.pricingVersion ?? serviceDetail.pricingVersion ?? 1,
       requireConfirmedQuote: Boolean(quote?.requireConfirmedQuote ?? serviceDetail.requireConfirmedQuote ?? serviceDetail.pricingType === 'STARTING_FROM'),
       durationId: selectedDuration?.durationId,
-      durationLabel: selectedDuration?.label || (selectedIntervalMinutes ? `${selectedIntervalMinutes} Mins` : undefined),
+      durationLabel: selectedDuration
+        ? formatReadableDuration(selectedDuration.minutes)
+        : selectedIntervalMinutes
+          ? formatReadableDuration(selectedIntervalMinutes)
+          : undefined,
       packageId: selectedPackage?.packageId,
       packageName: selectedPackage?.name,
       subService: selectedLegacySub || undefined,
@@ -330,7 +422,11 @@ export default function ServiceDetailsScreen() {
       pricingVersion: quote?.pricingVersion ?? serviceDetail.pricingVersion ?? 1,
       requireConfirmedQuote: Boolean(quote?.requireConfirmedQuote ?? serviceDetail.requireConfirmedQuote ?? serviceDetail.pricingType === 'STARTING_FROM'),
       durationId: selectedDuration?.durationId,
-      durationLabel: selectedDuration?.label || (selectedIntervalMinutes ? `${selectedIntervalMinutes} Mins` : undefined),
+      durationLabel: selectedDuration
+        ? formatReadableDuration(selectedDuration.minutes)
+        : selectedIntervalMinutes
+          ? formatReadableDuration(selectedIntervalMinutes)
+          : undefined,
       packageId: selectedPackage?.packageId,
       packageName: selectedPackage?.name,
       subService: selectedLegacySub || undefined,
@@ -495,25 +591,52 @@ export default function ServiceDetailsScreen() {
           </View>
         </View>
 
-        {/* Backend Durations (only if configured) */}
+        {/* Backend Durations (only if configured) — Premium blue & white cards */}
         {durations.length > 0 ? (
           <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>{t('selectDuration')}</Text>
-            <View style={styles.chipsWrap}>
+            <View style={styles.durationSectionHeader}>
+              <Text style={styles.sectionTitle}>{t('selectDuration')}</Text>
+              <Text style={styles.durationSectionHint}>Live configured pricing</Text>
+            </View>
+            <View style={styles.durationCardsGrid}>
               {durations.map((dur) => {
                 const selected = selectedDuration?.durationId === dur.durationId;
+                const readable = formatReadableDuration(dur.minutes);
+                const hasMrp = dur.originalPrice != null && Number(dur.originalPrice) > Number(dur.price);
                 return (
                   <Pressable
                     key={dur.durationId}
-                    style={[styles.optionChip, selected && styles.optionChipSelected]}
-                    onPress={() => setSelectedDuration(dur)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={[styles.durationCard, selected && styles.durationCardSelected]}
+                    onPress={() => handleSelectDurationCard(dur)}
                   >
-                    <Text style={[styles.optionChipTitle, selected && styles.optionChipTitleSelected]}>
-                      {dur.label || `${dur.minutes} ${t('mins')}`}
-                    </Text>
-                    <Text style={[styles.optionChipPrice, selected && styles.optionChipTitleSelected]}>
-                      ₹{Math.round(dur.price)}
-                    </Text>
+                    <View style={styles.durationCardTopRow}>
+                      <Text style={[styles.durationCardLabel, selected && styles.durationCardLabelSelected]}>
+                        {readable}
+                      </Text>
+                      {selected ? (
+                        <View style={styles.durationCheckCircle}>
+                          <Ionicons name="checkmark" size={12} color="#FFFFFF" />
+                        </View>
+                      ) : (dur.isPopular || dur.isDefault) ? (
+                        <View style={styles.durationBadge}>
+                          <Text style={styles.durationBadgeText}>
+                            {dur.isDefault ? 'Default' : 'Popular'}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <View style={styles.durationCardPriceRow}>
+                      <Text style={[styles.durationCardPrice, selected && styles.durationCardPriceSelected]}>
+                        ₹{Math.round(Number(dur.price)).toLocaleString('en-IN')}
+                      </Text>
+                      {hasMrp ? (
+                        <Text style={[styles.durationCardMrp, selected && styles.durationCardMrpSelected]}>
+                          ₹{Math.round(Number(dur.originalPrice)).toLocaleString('en-IN')}
+                        </Text>
+                      ) : null}
+                    </View>
                   </Pressable>
                 );
               })}
@@ -524,27 +647,46 @@ export default function ServiceDetailsScreen() {
         {/* Dynamic Hourly / Interval Duration Selection */}
         {durations.length === 0 && intervalDurationOptions.length > 1 ? (
           <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>{t('selectDuration')}</Text>
-            <View style={styles.chipsWrap}>
+            <View style={styles.durationSectionHeader}>
+              <Text style={styles.sectionTitle}>{t('selectDuration')}</Text>
+              <Text style={styles.durationSectionHint}>Price updates live</Text>
+            </View>
+            <View style={styles.durationCardsGrid}>
               {intervalDurationOptions.map((mins) => {
                 const selected = (selectedIntervalMinutes ?? intervalDurationOptions[0]) === mins;
-                const minDur = Number(serviceDetail?.minDurationMinutes || serviceDetail?.estimatedMinutes || 60);
-                const stepMins = Math.max(15, Number(serviceDetail?.additionalIntervalMinutes || 30));
-                const stepPrice = Number(serviceDetail?.additionalIntervalPrice || 0);
-                const steps = Math.max(0, Math.ceil((mins - minDur) / stepMins));
-                const estPrice = Math.round(Number(serviceDetail?.basePrice ?? serviceDetail?.startingPrice ?? 0) + steps * stepPrice);
+                const estPrice = Math.round(
+                  computeIntervalPriceForMinutes(mins, serviceDetail) ??
+                    Number(serviceDetail?.basePrice ?? serviceDetail?.startingPrice ?? 0)
+                );
+                const readable = formatReadableDuration(mins);
+                const isDefault = Number(serviceDetail?.defaultDurationMinutes || 0) === mins;
                 return (
                   <Pressable
                     key={mins}
-                    style={[styles.optionChip, selected && styles.optionChipSelected]}
-                    onPress={() => setSelectedIntervalMinutes(mins)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={[styles.durationCard, selected && styles.durationCardSelected]}
+                    onPress={() => handleSelectIntervalMinutes(mins, estPrice)}
                   >
-                    <Text style={[styles.optionChipTitle, selected && styles.optionChipTitleSelected]}>
-                      {mins} {t('mins')}
-                    </Text>
-                    <Text style={[styles.optionChipPrice, selected && styles.optionChipTitleSelected]}>
-                      ₹{estPrice}
-                    </Text>
+                    <View style={styles.durationCardTopRow}>
+                      <Text style={[styles.durationCardLabel, selected && styles.durationCardLabelSelected]}>
+                        {readable}
+                      </Text>
+                      {selected ? (
+                        <View style={styles.durationCheckCircle}>
+                          <Ionicons name="checkmark" size={12} color="#FFFFFF" />
+                        </View>
+                      ) : isDefault ? (
+                        <View style={styles.durationBadge}>
+                          <Text style={styles.durationBadgeText}>Default</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <View style={styles.durationCardPriceRow}>
+                      <Text style={[styles.durationCardPrice, selected && styles.durationCardPriceSelected]}>
+                        ₹{estPrice.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
                   </Pressable>
                 );
               })}
@@ -1010,6 +1152,101 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+  },
+  durationSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  durationSectionHint: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: PRIMARY_BLUE,
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  durationCardsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  durationCard: {
+    width: '48%',
+    flexGrow: 1,
+    minWidth: 140,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#DBEAFE',
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  durationCardSelected: {
+    backgroundColor: '#EFF6FF',
+    borderColor: PRIMARY_BLUE,
+    shadowColor: '#155EEF',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  durationCardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  durationCardLabel: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  durationCardLabelSelected: {
+    color: '#1E3A8A',
+  },
+  durationCheckCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: PRIMARY_BLUE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  durationBadge: {
+    backgroundColor: '#DBEAFE',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  durationBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+  durationCardPriceRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+  },
+  durationCardPrice: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: PRIMARY_BLUE,
+  },
+  durationCardPriceSelected: {
+    color: '#1E40AF',
+  },
+  durationCardMrp: {
+    fontSize: 12,
+    color: '#94A3B8',
+    textDecorationLine: 'line-through',
+  },
+  durationCardMrpSelected: {
+    color: '#64748B',
   },
   optionChip: {
     borderWidth: 1,

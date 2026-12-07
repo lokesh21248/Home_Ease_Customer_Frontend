@@ -29,6 +29,7 @@ import {
   NearbyWorker,
 } from '../../src/api/client';
 import { useCart } from '../../src/context/CartContext';
+import { formatReadableDuration } from '../../src/services/durationPricing';
 import { useUserLocation } from '../../src/hooks/useUserLocation';
 import { BookingProgressBar } from '../../src/components/common/BookingProgressBar';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
@@ -132,8 +133,11 @@ export default function DateTimeScreen() {
       ? cart.total
       : firstItem?.unitPrice ?? cart.selectedService?.basePrice ?? 0;
   const estMins =
-    firstItem?.estimatedMinutes || cart.selectedService?.estimatedMinutes || 60;
-  const durationText = `${estMins} Mins`;
+    firstItem?.requestedDurationMinutes ||
+    firstItem?.estimatedMinutes ||
+    cart.selectedService?.estimatedMinutes ||
+    60;
+  const durationText = formatReadableDuration(estMins);
   const imageUrl =
     firstItem?.imageUrl || cart.selectedService?.imageUrl || cart.category?.imageUrl;
 
@@ -260,7 +264,14 @@ export default function DateTimeScreen() {
           setActiveHold(null);
         }
 
-        const hold = await bookingApi.holdSlot(serviceId, selectedDateStr, slotTime, pincode);
+        const hold = await bookingApi.holdSlot(
+          serviceId,
+          selectedDateStr,
+          slotTime,
+          pincode,
+          undefined,
+          estMins
+        );
         if (hold && hold.holdId) {
           setActiveHold(hold);
         }
@@ -283,7 +294,12 @@ export default function DateTimeScreen() {
         const pincode = (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '');
         if (serviceId && pincode.length === 6) {
           try {
-            const capacitySlots = await bookingApi.getCapacitySlots(serviceId, pincode, selectedDateStr);
+            const capacitySlots = await bookingApi.getCapacitySlots(
+              serviceId,
+              pincode,
+              selectedDateStr,
+              estMins
+            );
             if (mounted && capacitySlots.length > 0) {
               const mapped: AvailableSlot[] = capacitySlots.map((cs) => ({
                 time: cs.timeSlot,
@@ -310,7 +326,13 @@ export default function DateTimeScreen() {
 
         const customerPincode =
           (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '') || undefined;
-        const slots = await bookingApi.getAvailableSlots(selectedDateStr, serviceId, subServiceId, customerPincode);
+        const slots = await bookingApi.getAvailableSlots(
+          selectedDateStr,
+          serviceId,
+          subServiceId,
+          customerPincode,
+          estMins
+        );
         if (mounted) {
           const mapped: AvailableSlot[] = slots.map((s) => ({
             ...s,
@@ -339,7 +361,7 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [selectedDateStr, serviceId, subServiceId, cart.selectedAddress?.pincode, userLoc.address?.pincode]);
+  }, [selectedDateStr, serviceId, subServiceId, estMins, cart.selectedAddress?.pincode, userLoc.address?.pincode]);
 
   const handleContinue = () => {
     if (mode === 'INSTANT') {
