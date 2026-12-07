@@ -33,7 +33,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { bookingApi, Booking } from '../../../src/api/client';
+import { bookingApi, Booking, BookingExtension } from '../../../src/api/client';
+import {
+  computeExpectedCompletionIso,
+  formatReadableDuration,
+  formatTimeClock,
+} from '../../../src/services/durationPricing';
 import { GoogleMapTracker } from '../../../src/components/map/GoogleMapTracker';
 import { TrackingMapControls } from '../../../src/components/map/TrackingMapControls';
 import { GoogleMapHandle } from '../../../src/components/map/GoogleMapView';
@@ -68,6 +73,7 @@ export default function TrackingScreen() {
   const [isMapExpanded, setIsMapExpanded] = useState(false);
   const [isRatingModalVisible, setIsRatingModalVisible] = useState(false);
   const [hasShownRating, setHasShownRating] = useState(false);
+  const [extensionActionId, setExtensionActionId] = useState<string | null>(null);
 
   useEffect(() => {
     if (booking?.status === 'COMPLETED' && !hasShownRating) {
@@ -215,6 +221,27 @@ export default function TrackingScreen() {
       } else if (eventStatus === 'WORKER_ON_THE_WAY' || eventStatus === 'ON_THE_WAY') {
         if (id) TrackingLifecycleManager.getInstance().markTravelling(id);
         setBooking((prev) => (prev ? { ...prev, status: 'ON_THE_WAY' } : null));
+      } else if (
+        eventStatus === 'EXTENSION_REQUESTED' ||
+        eventStatus === 'EXTENSION_APPROVED' ||
+        eventStatus === 'EXTENSION_REJECTED'
+      ) {
+        if (event.expectedCompletionAt || event.confirmedDurationMinutes) {
+          setBooking((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...(event.expectedCompletionAt ? { expectedCompletionAt: event.expectedCompletionAt } : {}),
+                  ...(event.confirmedDurationMinutes
+                    ? { confirmedDurationMinutes: Number(event.confirmedDurationMinutes) }
+                    : {}),
+                  ...(event.extendedDurationMinutes != null
+                    ? { extendedDurationMinutes: Number(event.extendedDurationMinutes) }
+                    : {}),
+                }
+              : null
+          );
+        }
       }
       void fetchBooking();
     },
@@ -239,6 +266,56 @@ export default function TrackingScreen() {
   const destinationMissing = Boolean(booking) && !hasValidBookingCoords;
 
   const bookingPin = (booking as any)?.servicePincode || (booking as any)?.pincode;
+  const pendingExtension = useMemo<BookingExtension | null>(() => {
+    if (booking?.pendingExtension && booking.pendingExtension.status === 'PENDING') {
+      return booking.pendingExtension;
+    }
+    const list = Array.isArray(booking?.extensions) ? booking.extensions : [];
+    return list.find((ext) => ext.status === 'PENDING') || null;
+  }, [booking]);
+
+  const baseDurationMinutes = Number(
+    booking?.confirmedDurationMinutes || booking?.durationMinutes || 60
+  );
+  const extendedDurationMinutes = Number(booking?.extendedDurationMinutes || 0);
+  const totalConfirmedDurationMinutes = Math.max(
+    15,
+    baseDurationMinutes + extendedDurationMinutes
+  );
+  const expectedCompletionIso = computeExpectedCompletionIso(
+    booking?.scheduledAt,
+    totalConfirmedDurationMinutes,
+    booking?.expectedCompletionAt || booking?.scheduledEndAt
+  );
+  const expectedCompletionLabel = formatTimeClock(expectedCompletionIso);
+
+  const handleRespondExtension = useCallback(
+    async (ext: BookingExtension, approve: boolean) => {
+      if (!id || !ext?.extensionId || extensionActionId) return;
+      setExtensionActionId(ext.extensionId);
+      try {
+        if (approve) {
+          await bookingApi.approveBookingExtension(id, ext.extensionId);
+          Alert.alert(
+            'Extra Time Approved',
+            `Added ${formatReadableDuration(ext.additionalMinutes)} to your service.`
+          );
+        } else {
+          await bookingApi.rejectBookingExtension(id, ext.extensionId, 'Declined by customer');
+          Alert.alert('Request Declined', 'Your service duration and total remain unchanged.');
+        }
+        await fetchBooking();
+      } catch (err: any) {
+        Alert.alert(
+          'Unable to Update Extension',
+          err?.message || 'Could not process extension decision right now.'
+        );
+      } finally {
+        setExtensionActionId(null);
+      }
+    },
+    [id, extensionActionId, fetchBooking]
+  );
   const customerAddress =
     (booking as any)?.customerAddress ||
     booking?.userLocation ||
@@ -767,6 +844,23 @@ export default function TrackingScreen() {
               <Text style={styles.terminalDetailValue}>{booking?.serviceName || 'HomeEase Service'}</Text>
             </View>
             <View style={styles.terminalDetailRow}>
+              <Text style={styles.terminalDetailLabel}>Confirmed Duration</Text>
+              <Text style={styles.terminalDetailValue}>
+                {formatReadableDuration(totalConfirmedDurationMinutes)}
+                {extendedDurationMinutes > 0
+                  ? ` (+${formatReadableDuration(extendedDurationMinutes)} extended)`
+                  : ''}
+              </Text>
+            </View>
+            {Number(booking?.extraAmount || 0) > 0 ? (
+              <View style={styles.terminalDetailRow}>
+                <Text style={styles.terminalDetailLabel}>Approved Extension Charge</Text>
+                <Text style={styles.terminalDetailValue}>
+                  ₹{Math.round(Number(booking?.extraAmount || 0)).toLocaleString('en-IN')}
+                </Text>
+              </View>
+            ) : null}
+            <View style={styles.terminalDetailRow}>
               <Text style={styles.terminalDetailLabel}>
                 {booking?.paymentStatus === 'PAID' || booking?.paymentStatus === 'COMPLETED'
                   ? 'Total Paid'
@@ -1102,6 +1196,71 @@ export default function TrackingScreen() {
             </View>
           )}
 
+          {/* Pending Additional Time Request from Worker */}
+          {pendingExtension ? (
+            <View style={styles.extensionRequestCard}>
+              <View style={styles.extensionHeaderRow}>
+                <Ionicons name="time" size={20} color="#1D4ED8" />
+                <Text style={styles.extensionCardTitle}>Additional Time Requested</Text>
+              </View>
+              <Text style={styles.extensionCardDesc}>
+                {booking?.workerName || 'Your partner'} requested an extra{' '}
+                <Text style={{ fontFamily: Typography.fontFamily.bold, color: '#1E3A8A' }}>
+                  {formatReadableDuration(pendingExtension.additionalMinutes)}
+                </Text>{' '}
+                to complete your service.
+              </Text>
+              <View style={styles.extensionMetaBox}>
+                <View style={styles.terminalDetailRow}>
+                  <Text style={styles.terminalDetailLabel}>Additional Charge</Text>
+                  <Text style={[styles.terminalDetailValue, { color: '#1D4ED8' }]}>
+                    +₹{Math.round(Number(pendingExtension.totalCustomerCharge ?? pendingExtension.additionalAmount ?? 0)).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+                {pendingExtension.proposedEndAt ? (
+                  <View style={styles.terminalDetailRow}>
+                    <Text style={styles.terminalDetailLabel}>Updated Completion Time</Text>
+                    <Text style={styles.terminalDetailValue}>
+                      {formatTimeClock(pendingExtension.proposedEndAt)}
+                    </Text>
+                  </View>
+                ) : null}
+                {pendingExtension.reason ? (
+                  <View style={styles.terminalDetailRow}>
+                    <Text style={styles.terminalDetailLabel}>Reason</Text>
+                    <Text style={styles.terminalDetailValue}>{pendingExtension.reason}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <View style={styles.extensionActionRow}>
+                <Pressable
+                  style={[
+                    styles.extensionRejectBtn,
+                    extensionActionId === pendingExtension.extensionId && { opacity: 0.6 },
+                  ]}
+                  disabled={Boolean(extensionActionId)}
+                  onPress={() => handleRespondExtension(pendingExtension, false)}
+                >
+                  <Text style={styles.extensionRejectText}>Decline</Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.extensionApproveBtn,
+                    extensionActionId === pendingExtension.extensionId && { opacity: 0.6 },
+                  ]}
+                  disabled={Boolean(extensionActionId)}
+                  onPress={() => handleRespondExtension(pendingExtension, true)}
+                >
+                  {extensionActionId === pendingExtension.extensionId ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.extensionApproveText}>Approve Extra Time</Text>
+                  )}
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
           {/* Service Details Card */}
           <View style={styles.terminalDetailsCard}>
             <Text style={styles.terminalCardHeader}>Service Details</Text>
@@ -1109,6 +1268,23 @@ export default function TrackingScreen() {
               <Text style={styles.terminalDetailLabel}>Service</Text>
               <Text style={styles.terminalDetailValue}>{booking?.serviceName || 'HomeEase Service'}</Text>
             </View>
+            <View style={styles.terminalDetailRow}>
+              <Text style={styles.terminalDetailLabel}>Confirmed Duration</Text>
+              <Text style={styles.terminalDetailValue}>
+                {formatReadableDuration(totalConfirmedDurationMinutes)}
+                {extendedDurationMinutes > 0
+                  ? ` (+${formatReadableDuration(extendedDurationMinutes)} extended)`
+                  : ''}
+              </Text>
+            </View>
+            {expectedCompletionLabel ? (
+              <View style={styles.terminalDetailRow}>
+                <Text style={styles.terminalDetailLabel}>Expected Completion</Text>
+                <Text style={[styles.terminalDetailValue, { color: '#1D4ED8' }]}>
+                  {expectedCompletionLabel}
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.terminalDetailRow}>
               <Text style={styles.terminalDetailLabel}>Booking ID</Text>
               <Text style={styles.terminalDetailValue}>#{id?.substring(0, 8).toUpperCase()}</Text>
@@ -2932,5 +3108,73 @@ const styles = StyleSheet.create({
     color: '#1E40AF',
     marginTop: 2,
     lineHeight: 16,
+  },
+  extensionRequestCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#3B82F6',
+    marginBottom: 16,
+    ...Shadows.sm,
+  },
+  extensionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+  },
+  extensionCardTitle: {
+    fontFamily: Typography.fontFamily.bold,
+    fontSize: 15,
+    color: '#1E3A8A',
+  },
+  extensionCardDesc: {
+    fontFamily: Typography.fontFamily.regular,
+    fontSize: 13,
+    color: '#334155',
+    lineHeight: 18,
+    marginBottom: 10,
+  },
+  extensionMetaBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  extensionActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  extensionRejectBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  extensionRejectText: {
+    fontFamily: Typography.fontFamily.semiBold,
+    fontSize: 13,
+    color: '#475569',
+  },
+  extensionApproveBtn: {
+    flex: 1.4,
+    paddingVertical: 11,
+    borderRadius: 10,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  extensionApproveText: {
+    fontFamily: Typography.fontFamily.bold,
+    fontSize: 13,
+    color: '#FFFFFF',
   },
 });

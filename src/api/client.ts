@@ -92,7 +92,9 @@ export interface Banner {
   isActive: boolean;
 }
 
-export type PricingType = 'FIXED' | 'STARTING_FROM' | 'HOURLY';
+export type PricingType = 'FIXED' | 'STARTING_FROM' | 'HOURLY' | 'BASE_PLUS_ADDITIONAL';
+
+export type DurationUnit = 'MINUTES' | 'HOURS';
 
 export interface ExploreServiceItem {
   id: string;
@@ -146,8 +148,14 @@ export interface BookableService {
   estimatedMinutes?: number;
   minDurationMinutes?: number;
   maxDurationMinutes?: number;
+  durationUnit?: DurationUnit;
+  durationIntervalMinutes?: number;
+  defaultDurationMinutes?: number;
+  hourlyPrice?: number;
   additionalIntervalMinutes?: number;
   additionalIntervalPrice?: number;
+  allowAdditionalTime?: boolean;
+  maxExtensionMinutes?: number;
   gstPercentage?: number;
   workerPayout?: number;
   platformCommission?: number;
@@ -309,7 +317,63 @@ export interface HoldResponse {
   endTime: string;
   expiresAt: string;
   remainingCapacity: number;
+  durationMinutes?: number;
   message?: string;
+}
+
+export type ExtensionRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+
+export interface BookingExtension {
+  extensionId: string;
+  bookingId: string;
+  workerId?: string | null;
+  workerName?: string | null;
+  additionalMinutes: number;
+  additionalAmount: number;
+  taxAmount?: number;
+  totalCustomerCharge?: number;
+  additionalWorkerPayout?: number;
+  status: ExtensionRequestStatus;
+  reason?: string | null;
+  rejectionReason?: string | null;
+  previousEndAt?: string | null;
+  proposedEndAt?: string | null;
+  requestedAt?: string | null;
+  respondedAt?: string | null;
+}
+
+export interface BookingValidationRequest {
+  serviceId: string;
+  bookingType?: 'INSTANT' | 'SCHEDULED';
+  durationId?: string;
+  requestedDurationMinutes?: number;
+  packageId?: string;
+  subServiceId?: string;
+  quantity?: number;
+  addons?: { addonId: string; quantity?: number }[];
+  couponCode?: string;
+  pincode?: string;
+  userLat?: number;
+  userLng?: number;
+  scheduledDate?: string;
+  timeSlot?: string;
+  expectedPricingVersion?: number;
+  quoteConfirmed?: boolean;
+  confirmedQuoteAmount?: number;
+}
+
+export interface BookingValidationResponse {
+  valid: boolean;
+  message?: string | null;
+  pricingVersion?: number;
+  priceChanged?: boolean;
+  serviceable?: boolean;
+  workerAvailable?: boolean;
+  availableWorkersCount?: number;
+  slotAvailable?: boolean;
+  durationMinutes?: number;
+  bufferDurationMinutes?: number;
+  quote?: ServiceQuoteResponse | null;
 }
 
 export interface Booking {
@@ -366,6 +430,14 @@ export interface Booking {
   pricingVersion?: number;
   pricingType?: PricingType;
   durationMinutes?: number;
+  confirmedDurationMinutes?: number;
+  extendedDurationMinutes?: number;
+  workerBufferMinutes?: number;
+  expectedCompletionAt?: string | null;
+  allowAdditionalTime?: boolean;
+  maxExtensionMinutes?: number;
+  pendingExtension?: BookingExtension | null;
+  extensions?: BookingExtension[];
   taxAmount?: number;
   workerPayout?: number;
   confirmedQuoteAmount?: number;
@@ -1078,12 +1150,14 @@ export const bookingApi = {
     date: string,
     serviceId?: string,
     subServiceId?: string,
-    pincode?: string
+    pincode?: string,
+    durationMinutes?: number
   ): Promise<AvailableSlot[]> => {
     const params = new URLSearchParams({ date });
     if (serviceId) params.append('serviceId', serviceId);
     if (subServiceId) params.append('subServiceId', subServiceId);
     if (pincode) params.append('pincode', pincode);
+    if (durationMinutes && durationMinutes > 0) params.append('durationMinutes', String(durationMinutes));
     return await request(`/bookings/available-slots?${params.toString()}`, { silent: true } as any, false);
   },
 
@@ -1233,11 +1307,13 @@ export const bookingApi = {
   getCapacitySlots: async (
     serviceId: string,
     pincode: string,
-    date?: string
+    date?: string,
+    durationMinutes?: number
   ): Promise<SlotWindow[]> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     const params = new URLSearchParams({ serviceId, pincode: cleanPin });
     if (date) params.append('date', date);
+    if (durationMinutes && durationMinutes > 0) params.append('durationMinutes', String(durationMinutes));
     return await request(`/slots?${params.toString()}`, {}, false);
   },
 
@@ -1246,7 +1322,8 @@ export const bookingApi = {
     date: string,
     slotTime: string,
     pincode: string,
-    userId?: string
+    userId?: string,
+    durationMinutes?: number
   ): Promise<HoldResponse> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     return await request('/slot-holds', {
@@ -1257,6 +1334,7 @@ export const bookingApi = {
         slotTime,
         pincode: cleanPin,
         userId,
+        durationMinutes: durationMinutes && durationMinutes > 0 ? durationMinutes : undefined,
       }),
     }, false);
   },
@@ -1507,6 +1585,51 @@ export const bookingApi = {
         }
       );
     }
+  },
+
+  validateBeforeBooking: async (
+    payload: BookingValidationRequest
+  ): Promise<BookingValidationResponse> => {
+    return await request<BookingValidationResponse>(
+      '/bookings/validate',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      false
+    );
+  },
+
+  getBookingExtensions: async (bookingId: string): Promise<BookingExtension[]> => {
+    const res = await request<BookingExtension[]>(
+      `/bookings/${encodeURIComponent(bookingId)}/extensions`,
+      { silent: true } as any
+    );
+    return Array.isArray(res) ? res : [];
+  },
+
+  approveBookingExtension: async (
+    bookingId: string,
+    extensionId: string
+  ): Promise<BookingExtension> => {
+    return await request<BookingExtension>(
+      `/bookings/${encodeURIComponent(bookingId)}/extensions/${encodeURIComponent(extensionId)}/approve`,
+      { method: 'POST' }
+    );
+  },
+
+  rejectBookingExtension: async (
+    bookingId: string,
+    extensionId: string,
+    reason?: string
+  ): Promise<BookingExtension> => {
+    return await request<BookingExtension>(
+      `/bookings/${encodeURIComponent(bookingId)}/extensions/${encodeURIComponent(extensionId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify(reason ? { reason } : {}),
+      }
+    );
   },
 };
 
@@ -1979,6 +2102,9 @@ export interface ServiceDurationItem {
   price: number;
   originalPrice?: number | null;
   isPopular?: boolean;
+  isDefault?: boolean;
+  workerPayout?: number | null;
+  pricingMode?: string;
   active: boolean;
   displayOrder: number;
 }
@@ -2054,8 +2180,15 @@ export interface DynamicServiceDetail {
   estimatedMinutes?: number;
   minDurationMinutes?: number;
   maxDurationMinutes?: number;
+  durationUnit?: DurationUnit;
+  durationIntervalMinutes?: number;
+  defaultDurationMinutes?: number;
+  hourlyPrice?: number;
   additionalIntervalMinutes?: number;
   additionalIntervalPrice?: number;
+  allowAdditionalTime?: boolean;
+  maxExtensionMinutes?: number;
+  workerBufferMinutes?: number;
   gstPercentage?: number;
   requireConfirmedQuote?: boolean;
   pricingType?: PricingType;
@@ -2079,6 +2212,7 @@ export interface DynamicServiceDetail {
   cancellationPolicy: string;
   serviceAvailability: ServiceAvailabilityInfo;
   durations: ServiceDurationItem[];
+  durationOptions?: ServiceDurationItem[];
   packages: ServicePackageItem[];
   features: ServiceFeatureItem[];
   howItWorks: ServiceHowItWorksItem[];

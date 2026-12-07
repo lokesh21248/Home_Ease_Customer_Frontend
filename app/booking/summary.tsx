@@ -27,10 +27,12 @@ import {
   userApi,
   servicesApi,
   BookingRequest,
+  DynamicServiceDetail,
   ServiceQuoteResponse,
   generateUUID,
 } from '../../src/api/client';
 import { useCart, PaymentMethod } from '../../src/context/CartContext';
+import { formatReadableDuration, normalizeDurationOptions } from '../../src/services/durationPricing';
 import { useUserLocation } from '../../src/hooks/useUserLocation';
 import { useWallet } from '../../src/hooks/useWallet';
 import { isPlaceholderCoordinate, sendBookingAddressToBackend } from '../../src/services/locationService';
@@ -82,7 +84,9 @@ export default function SummaryScreen() {
     setPaymentMethod,
     setAddress,
     updateQuantity,
+    updateItemDuration,
     removeServiceFromCart,
+    syncCatalogServiceUpdate,
     clearCart,
   } = useCart();
   const userLoc = useUserLocation();
@@ -90,6 +94,9 @@ export default function SummaryScreen() {
 
   const isSubmittingRef = useRef(false);
   const idempotencyKeyRef = useRef<string>(generateUUID());
+  const confirmedQuoteAmountRef = useRef<number | null>(
+    cart.items[0]?.quoteConfirmed ? Number(cart.items[0]?.confirmedQuoteAmount ?? cart.items[0]?.unitPrice ?? 0) : null
+  );
 
   const [couponCode, setCouponCode] = useState(cart.coupon?.code || '');
   const [couponLoading, setCouponLoading] = useState(false);
@@ -116,9 +123,40 @@ export default function SummaryScreen() {
   const [expectedPricingVersion, setExpectedPricingVersion] = useState<number | undefined>(
     cart.items[0]?.pricingVersion ?? cart.selectedService?.pricingVersion
   );
+  const [serviceDetail, setServiceDetail] = useState<DynamicServiceDetail | null>(null);
 
   const primaryServiceId = cart.selectedService?.serviceId || cart.category?.serviceId || '';
   const primaryCartItem = cart.items[0];
+  const requiresStartingFromConfirmation = Boolean(
+    serverQuote?.requireConfirmedQuote ||
+      cart.items.some((i) => i.requireConfirmedQuote || i.pricingType === 'STARTING_FROM') ||
+      cart.selectedService?.requireConfirmedQuote ||
+      cart.selectedService?.pricingType === 'STARTING_FROM'
+  );
+
+  useEffect(() => {
+    if (!primaryServiceId || !UUID_REGEX.test(primaryServiceId)) {
+      setServiceDetail(null);
+      return;
+    }
+    let mounted = true;
+    servicesApi
+      .getServiceDetail(primaryServiceId)
+      .then((detail) => {
+        if (mounted) setServiceDetail(detail);
+      })
+      .catch(() => {
+        // Summary continues safely with cart item snapshot
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [primaryServiceId, cart.catalogSyncSeq]);
+
+  const summaryDurationOptions = React.useMemo(
+    () => normalizeDurationOptions(serviceDetail),
+    [serviceDetail]
+  );
 
   useEffect(() => {
     const itemsToQuote = cart.items.length > 0
@@ -132,6 +170,9 @@ export default function SummaryScreen() {
 
     let active = true;
     setQuoteLoading(true);
+    const summaryPin = (
+      isForFriend ? recipientPincode : (cart.selectedAddress?.pincode || userLoc.address?.pincode || '')
+    ).replace(/\D/g, '');
 
     if (itemsToQuote.length <= 1) {
       const targetItem = itemsToQuote[0] || primaryCartItem;
@@ -140,9 +181,6 @@ export default function SummaryScreen() {
         .filter((a) => UUID_REGEX.test(a.addon.addonId))
         .map((a) => ({ addonId: a.addon.addonId, quantity: Math.max(1, Number(a.quantity) || 1) }));
 
-      const summaryPin = (
-        isForFriend ? recipientPincode : (cart.selectedAddress?.pincode || userLoc.address?.pincode || '')
-      ).replace(/\D/g, '');
       servicesApi
         .quoteService(targetId, {
           quantity: Math.max(1, Number(targetItem?.quantity) || 1),
@@ -161,6 +199,13 @@ export default function SummaryScreen() {
             if (res?.pricingVersion) {
               setExpectedPricingVersion(res.pricingVersion);
             }
+            if (
+              confirmedQuoteAmountRef.current !== null &&
+              Math.abs(Number(res?.baseSubtotal ?? 0) - confirmedQuoteAmountRef.current) >= 0.01
+            ) {
+              setQuoteConfirmed(false);
+              confirmedQuoteAmountRef.current = null;
+            }
           }
         })
         .catch(() => {
@@ -175,11 +220,13 @@ export default function SummaryScreen() {
           servicesApi.quoteService(item.serviceId, {
             quantity: Math.max(1, Number(item.quantity) || 1),
             durationId: item.durationId,
+            requestedDurationMinutes: item.requestedDurationMinutes || item.estimatedMinutes,
             packageId: item.packageId,
             subServiceId: item.legacySubServiceId,
             addons: item.selectedAddons
               .filter((a) => UUID_REGEX.test(a.addon.addonId))
               .map((a) => ({ addonId: a.addon.addonId, quantity: Math.max(1, Number(a.quantity) || 1) })),
+            ...(summaryPin.length === 6 ? { pincode: summaryPin } : {}),
           })
         )
       )
@@ -192,6 +239,7 @@ export default function SummaryScreen() {
           const discountAmount = Math.min(baseSubtotal, Number(cart.coupon?.discountAmount || 0));
           const totalPayable = Math.max(0, baseSubtotal + addonTotal + platformFee + taxAmount - discountAmount);
           const estimatedMinutes = quotes.reduce((s, q) => s + Number(q.estimatedMinutes || 60), 0);
+          const requireConfirmedQuote = quotes.some((q) => Boolean(q.requireConfirmedQuote));
           setServerQuote({
             ...quotes[0],
             baseSubtotal,
@@ -201,7 +249,15 @@ export default function SummaryScreen() {
             discountAmount,
             totalPayable,
             estimatedMinutes,
+            requireConfirmedQuote,
           });
+          if (
+            confirmedQuoteAmountRef.current !== null &&
+            Math.abs(baseSubtotal - confirmedQuoteAmountRef.current) >= 0.01
+          ) {
+            setQuoteConfirmed(false);
+            confirmedQuoteAmountRef.current = null;
+          }
         })
         .catch(() => {
           if (active) setServerQuote(null);
@@ -218,8 +274,13 @@ export default function SummaryScreen() {
     primaryServiceId,
     primaryCartItem,
     cart.items,
+    cart.catalogSyncSeq,
     cart.coupon?.code,
     cart.coupon?.discountAmount,
+    cart.selectedAddress?.pincode,
+    userLoc.address?.pincode,
+    isForFriend,
+    recipientPincode,
   ]);
 
   useEffect(() => {
@@ -507,74 +568,9 @@ export default function SummaryScreen() {
       // Never replace a customer's saved doorstep coordinates with a pincode centroid.
     }
 
-    // 2. Pre-flight backend serviceability check (Authoritative check against PostgreSQL)
-    isSubmittingRef.current = true;
-    setBookingLoading(true);
-    try {
-      const serviceCheck = await bookingApi.checkServiceability(targetPincode);
-      if (!serviceCheck.serviceable) {
-        setBookingLoading(false);
-        isSubmittingRef.current = false;
-        Alert.alert(
-          'Location Not Serviceable',
-          serviceCheck.message ||
-          `HomeEase is not currently active in PIN code ${targetPincode}. Bookings outside supported areas are not permitted.`
-        );
-        return;
-      }
-    } catch (checkErr: any) {
-      console.warn('[BookingSummary] Serviceability pre-check error:', checkErr);
-      setBookingLoading(false);
-      isSubmittingRef.current = false;
-      Alert.alert(
-        'Location Not Serviceable',
-        `Unable to verify service availability for PIN code ${targetPincode}. Bookings outside supported areas are not permitted.`
-      );
-      return;
-    }
-
-    const scheduledDate = cart.selectedDate || new Date().toISOString().split('T')[0];
-    let scheduledAt = new Date().toISOString();
-    if (cart.bookingType === 'SCHEDULED') {
-      scheduledAt = `${scheduledDate}T09:00:00+05:30`;
-      if (cart.selectedSlot?.time) {
-        const startPart = cart.selectedSlot.time.split('-')[0].trim();
-        const match = startPart.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
-        if (match) {
-          let hrs = parseInt(match[1], 10);
-          const mins = match[2];
-          const mod = match[3]?.toUpperCase();
-          if (mod === 'PM' && hrs < 12) hrs += 12;
-          if (mod === 'AM' && hrs === 12) hrs = 0;
-          scheduledAt = `${scheduledDate}T${String(hrs).padStart(2, '0')}:${mins}:00+05:30`;
-        }
-      }
-    }
-
-    const serviceId = (cart.selectedService?.serviceId || cart.category?.serviceId || '').trim();
-    if (!UUID_REGEX.test(serviceId)) {
-      Alert.alert('Invalid Service', 'Selected service is invalid. Please go back and reselect a service.');
-      setBookingLoading(false);
-      isSubmittingRef.current = false;
-      return;
-    }
-
-    const explicitSubServices = cart.items
-      .filter((i) => i?.legacySubServiceId && UUID_REGEX.test(i.legacySubServiceId))
-      .map((i) => ({
-        subServiceId: i.legacySubServiceId as string,
-        quantity: Math.max(1, Number(i.quantity) || 1),
-      }));
-
     const firstSelectedItem = cart.items[0];
-    const needsQuoteConfirm = Boolean(
-      serverQuote?.requireConfirmedQuote ||
-      firstSelectedItem?.requireConfirmedQuote ||
-      cart.selectedService?.pricingType === 'STARTING_FROM'
-    );
+    const needsQuoteConfirm = requiresStartingFromConfirmation;
     if (needsQuoteConfirm && !quoteConfirmed) {
-      setBookingLoading(false);
-      isSubmittingRef.current = false;
       Alert.alert(
         'Confirm Quote Required',
         'For Starting From services, please check the quote confirmation box in Bill Summary before placing your booking.'
@@ -582,84 +578,222 @@ export default function SummaryScreen() {
       return;
     }
 
-    const addons = cart.items.flatMap((i) =>
-      i.selectedAddons
-        .filter((a) => UUID_REGEX.test(a.addon.addonId))
-        .map((a) => ({
-          addonId: a.addon.addonId,
-          quantity: Math.max(1, Number(a.quantity) || 1),
-        }))
-    );
-
-    if (!isValidCoordinate(userLat, userLng)) {
-      setBookingLoading(false);
-      isSubmittingRef.current = false;
-      Alert.alert('Confirm location', 'Choose the exact service address on the map before booking.', [
-        { text: 'Choose location', onPress: () => router.push('/location/select') },
-      ]);
-      return;
-    }
-    const numericLat = userLat;
-    const numericLng = userLng;
-
-    const payload: BookingRequest = {
-      serviceId,
-      quantity: Math.max(1, Number(firstSelectedItem?.quantity) || 1),
-      ...(firstSelectedItem?.durationId && UUID_REGEX.test(firstSelectedItem.durationId)
-        ? { durationId: firstSelectedItem.durationId }
-        : {}),
-      ...(firstSelectedItem?.packageId && UUID_REGEX.test(firstSelectedItem.packageId)
-        ? { packageId: firstSelectedItem.packageId }
-        : {}),
-      ...(explicitSubServices.length > 0 ? { subServices: explicitSubServices } : {}),
-      addons: addons.length > 0 ? addons : undefined,
-      ...(cart.coupon && { couponCode: cart.coupon.code }),
-      scheduledAt,
-      userLat: numericLat,
-      userLng: numericLng,
-      userLocation: isForFriend
-        ? `${targetAddressLine}, ${targetCity} (${targetPincode})`
-        : `${targetAddressLine}, ${targetCity}`,
-      paymentMethod: cart.paymentMethod || 'COD',
-      pincode: targetPincode,
-      addressId: !guest && !isForFriend && cart.selectedAddress?.id ? cart.selectedAddress.id : undefined,
-      isForFriend: Boolean(isForFriend),
-      idempotencyKey: idempotencyKeyRef.current,
-      requestedDurationMinutes:
-        firstSelectedItem?.requestedDurationMinutes || firstSelectedItem?.estimatedMinutes,
-      expectedPricingVersion: serverQuote?.pricingVersion ?? expectedPricingVersion,
-      ...(needsQuoteConfirm
-        ? {
-            quoteConfirmed: true,
-            confirmedQuoteAmount: Number(serverQuote?.baseSubtotal ?? cart.subtotal),
-          }
-        : {}),
-      ...(guest && !isForFriend && { recipientName: guestName.trim(), recipientPhone: guestPhone, recipientAddress: targetAddressLine }),
-      ...(isForFriend && {
-        recipientName: recipientName.trim(),
-        recipientPhone: recipientPhone.trim().replace(/[\s-]/g, ''),
-        recipientAddress: `${targetAddressLine}, ${targetCity} (${targetPincode})`,
-      }),
-    };
-
-    if (cart.paymentMethod === 'WALLET') {
-      if (balance < cart.total) {
-        setBookingLoading(false);
-        isSubmittingRef.current = false;
+    isSubmittingRef.current = true;
+    setBookingLoading(true);
+    try {
+      // Pre-flight backend serviceability check (Authoritative check against PostgreSQL)
+      try {
+        const serviceCheck = await bookingApi.checkServiceability(targetPincode);
+        if (!serviceCheck.serviceable) {
+          Alert.alert(
+            'Location Not Serviceable',
+            serviceCheck.message ||
+              `HomeEase is not currently active in PIN code ${targetPincode}. Bookings outside supported areas are not permitted.`
+          );
+          return;
+        }
+      } catch (checkErr: any) {
+        console.warn('[BookingSummary] Serviceability pre-check error:', checkErr);
         Alert.alert(
-          'Insufficient Wallet Balance',
-          `Your wallet balance is ₹${balance.toLocaleString('en-IN')}, but total is ₹${cart.total.toLocaleString('en-IN')}. Please top up your wallet or select another payment method.`,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Top Up Wallet', onPress: () => router.push('/profile/wallet') },
-          ]
+          'Location Not Serviceable',
+          `Unable to verify service availability for PIN code ${targetPincode}. Bookings outside supported areas are not permitted.`
         );
         return;
       }
-    }
 
-    try {
-      // Send confirmed booking address to backend
+      const scheduledDate = cart.selectedDate || new Date().toISOString().split('T')[0];
+      let scheduledAt = new Date().toISOString();
+      if (cart.bookingType === 'SCHEDULED') {
+        scheduledAt = `${scheduledDate}T09:00:00+05:30`;
+        if (cart.selectedSlot?.time) {
+          const startPart = cart.selectedSlot.time.split('-')[0].trim();
+          const match = startPart.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+          if (match) {
+            let hrs = parseInt(match[1], 10);
+            const mins = match[2];
+            const mod = match[3]?.toUpperCase();
+            if (mod === 'PM' && hrs < 12) hrs += 12;
+            if (mod === 'AM' && hrs === 12) hrs = 0;
+            scheduledAt = `${scheduledDate}T${String(hrs).padStart(2, '0')}:${mins}:00+05:30`;
+          }
+        }
+      }
+
+      const serviceId = (cart.selectedService?.serviceId || cart.category?.serviceId || '').trim();
+      if (!UUID_REGEX.test(serviceId)) {
+        Alert.alert('Invalid Service', 'Selected service is invalid. Please go back and reselect a service.');
+        return;
+      }
+
+      const explicitSubServices = cart.items
+        .filter((i) => i?.legacySubServiceId && UUID_REGEX.test(i.legacySubServiceId))
+        .map((i) => ({
+          subServiceId: i.legacySubServiceId as string,
+          quantity: Math.max(1, Number(i.quantity) || 1),
+        }));
+
+      const addons = cart.items.flatMap((i) =>
+        i.selectedAddons
+          .filter((a) => UUID_REGEX.test(a.addon.addonId))
+          .map((a) => ({
+            addonId: a.addon.addonId,
+            quantity: Math.max(1, Number(a.quantity) || 1),
+          }))
+      );
+
+      if (!isValidCoordinate(userLat, userLng)) {
+        Alert.alert('Confirm location', 'Choose the exact service address on the map before booking.', [
+          { text: 'Choose location', onPress: () => router.push('/location/select') },
+        ]);
+        return;
+      }
+      const numericLat = userLat;
+      const numericLng = userLng;
+
+      const singleItemConfirmedUnitQuote = Number(
+        (
+          serverQuote?.confirmedQuoteAmount ??
+          serverQuote?.unitPrice ??
+          firstSelectedItem?.confirmedQuoteAmount ??
+          firstSelectedItem?.unitPrice ??
+          cart.subtotal
+        ).toFixed(2)
+      );
+      const cartConfirmedSubtotalQuote = Number((serverQuote?.baseSubtotal ?? cart.subtotal).toFixed(2));
+      const authoritativeTotalPayable = Number((serverQuote?.totalPayable ?? cart.total).toFixed(2));
+
+      const payload: BookingRequest = {
+        serviceId,
+        quantity: Math.max(1, Number(firstSelectedItem?.quantity) || 1),
+        ...(firstSelectedItem?.durationId && UUID_REGEX.test(firstSelectedItem.durationId)
+          ? { durationId: firstSelectedItem.durationId }
+          : {}),
+        ...(firstSelectedItem?.packageId && UUID_REGEX.test(firstSelectedItem.packageId)
+          ? { packageId: firstSelectedItem.packageId }
+          : {}),
+        ...(explicitSubServices.length > 0 ? { subServices: explicitSubServices } : {}),
+        addons: addons.length > 0 ? addons : undefined,
+        ...(cart.coupon && { couponCode: cart.coupon.code }),
+        scheduledAt,
+        userLat: numericLat,
+        userLng: numericLng,
+        userLocation: isForFriend
+          ? `${targetAddressLine}, ${targetCity} (${targetPincode})`
+          : `${targetAddressLine}, ${targetCity}`,
+        paymentMethod: cart.paymentMethod || 'COD',
+        pincode: targetPincode,
+        addressId: !guest && !isForFriend && cart.selectedAddress?.id ? cart.selectedAddress.id : undefined,
+        isForFriend: Boolean(isForFriend),
+        idempotencyKey: idempotencyKeyRef.current,
+        requestedDurationMinutes:
+          firstSelectedItem?.requestedDurationMinutes || firstSelectedItem?.estimatedMinutes,
+        expectedPricingVersion: serverQuote?.pricingVersion ?? expectedPricingVersion,
+        ...(needsQuoteConfirm
+          ? {
+              quoteConfirmed: true,
+              confirmedQuoteAmount: singleItemConfirmedUnitQuote,
+            }
+          : {}),
+        ...(guest &&
+          !isForFriend && {
+            recipientName: guestName.trim(),
+            recipientPhone: guestPhone,
+            recipientAddress: targetAddressLine,
+          }),
+        ...(isForFriend && {
+          recipientName: recipientName.trim(),
+          recipientPhone: recipientPhone.trim().replace(/[\s-]/g, ''),
+          recipientAddress: `${targetAddressLine}, ${targetCity} (${targetPincode})`,
+        }),
+      };
+
+      // Pre-confirmation revalidation: price, duration, worker availability, and slot availability
+      try {
+        const validation = await bookingApi.validateBeforeBooking({
+          serviceId,
+          bookingType: cart.bookingType,
+          durationId:
+            firstSelectedItem?.durationId && UUID_REGEX.test(firstSelectedItem.durationId)
+              ? firstSelectedItem.durationId
+              : undefined,
+          requestedDurationMinutes:
+            firstSelectedItem?.requestedDurationMinutes || firstSelectedItem?.estimatedMinutes,
+          packageId:
+            firstSelectedItem?.packageId && UUID_REGEX.test(firstSelectedItem.packageId)
+              ? firstSelectedItem.packageId
+              : undefined,
+          subServiceId: firstSelectedItem?.legacySubServiceId,
+          quantity: Math.max(1, Number(firstSelectedItem?.quantity) || 1),
+          addons: addons.length > 0 ? addons : undefined,
+          couponCode: cart.coupon?.code || undefined,
+          pincode: targetPincode,
+          userLat: numericLat,
+          userLng: numericLng,
+          scheduledDate: cart.bookingType === 'SCHEDULED' ? scheduledDate : undefined,
+          timeSlot:
+            cart.bookingType === 'SCHEDULED'
+              ? (cart.selectedSlot?.time || '09:00 AM - 10:00 AM')
+              : undefined,
+          expectedPricingVersion: serverQuote?.pricingVersion ?? expectedPricingVersion,
+          ...(needsQuoteConfirm
+            ? {
+                quoteConfirmed: true,
+                confirmedQuoteAmount: singleItemConfirmedUnitQuote,
+              }
+            : {}),
+        });
+
+        if (validation) {
+          if (validation.priceChanged && validation.quote) {
+            setServerQuote(validation.quote);
+            if (validation.quote.pricingVersion) {
+              setExpectedPricingVersion(validation.quote.pricingVersion);
+            }
+            setQuoteConfirmed(false);
+            confirmedQuoteAmountRef.current = null;
+            idempotencyKeyRef.current = generateUUID();
+            Alert.alert(
+              'Price Updated',
+              validation.message ||
+                `Service pricing updated to ₹${Math.round(validation.quote.totalPayable).toLocaleString('en-IN')}. Please review your summary and tap Place Booking again.`
+            );
+            return;
+          }
+          if (!validation.valid) {
+            Alert.alert(
+              validation.slotAvailable === false
+                ? 'Slot Unavailable'
+                : validation.workerAvailable === false
+                  ? 'Partners Busy'
+                  : 'Booking Validation Notice',
+              validation.message || 'Please review your selected duration or time slot before confirming.'
+            );
+            return;
+          }
+        }
+      } catch (valErr: any) {
+        if (valErr?.status === 404 || valErr?.status === 501) {
+          // Graceful fallback when running against an older backend node
+        } else if (valErr?.status === 400 || valErr?.status === 409) {
+          Alert.alert('Cannot Confirm Booking', valErr?.message || 'Booking validation failed.');
+          return;
+        }
+      }
+
+      if (cart.paymentMethod === 'WALLET') {
+        if (balance < authoritativeTotalPayable) {
+          Alert.alert(
+            'Insufficient Wallet Balance',
+            `Your wallet balance is ₹${balance.toLocaleString('en-IN')}, but total payable is ₹${authoritativeTotalPayable.toLocaleString('en-IN')}. Please top up your wallet or select another payment method.`,
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Top Up Wallet', onPress: () => router.push('/profile/wallet') },
+            ]
+          );
+          return;
+        }
+      }
+
       if (CUSTOMER_AUTH_ENABLED) await ensureGuestSession();
       if (!guest && !isForFriend && cart.selectedAddress) {
         sendBookingAddressToBackend({
@@ -677,8 +811,6 @@ export default function SummaryScreen() {
       let booking: any;
       if (cart.items.length > 1) {
         if (guest) {
-          setBookingLoading(false);
-          isSubmittingRef.current = false;
           Alert.alert(
             'Multiple Services Selected',
             'Please sign in to check out multiple different services together, or remove extra items below to place a single-service guest booking.'
@@ -719,7 +851,7 @@ export default function SummaryScreen() {
           ...(needsQuoteConfirm
             ? {
                 quoteConfirmed: true,
-                confirmedQuoteAmount: Number(serverQuote?.baseSubtotal ?? cart.subtotal),
+                confirmedQuoteAmount: cartConfirmedSubtotalQuote,
               }
             : {}),
           ...(isForFriend
@@ -748,10 +880,13 @@ export default function SummaryScreen() {
         });
       }
 
-      // Deduct from wallet if paid via WALLET
+      // Deduct authoritative total payable (including GST) from wallet if paid via WALLET
       if (cart.paymentMethod === 'WALLET') {
         try {
-          await deductMoney(cart.total, `Booking #${booking.bookingId.slice(-6).toUpperCase()}`);
+          await deductMoney(
+            authoritativeTotalPayable,
+            `Booking #${booking.bookingId.slice(-6).toUpperCase()}`
+          );
         } catch (walletErr) {
           console.warn('[BookingSummary] Wallet deduction warning:', walletErr);
         }
@@ -786,27 +921,109 @@ export default function SummaryScreen() {
         /pricing version mismatch|price has changed|stale pricing/i.test(e?.message || '');
       if (isPricingMismatch) {
         try {
-          const freshQuote = await servicesApi.quoteService(serviceId, {
-            quantity: Math.max(1, Number(firstSelectedItem?.quantity) || 1),
-            durationId: firstSelectedItem?.durationId,
-            requestedDurationMinutes:
-              firstSelectedItem?.requestedDurationMinutes || firstSelectedItem?.estimatedMinutes,
-            packageId: firstSelectedItem?.packageId,
-            subServiceId: firstSelectedItem?.legacySubServiceId,
-            addons: addons.length > 0 ? addons : undefined,
-            couponCode: cart.coupon?.code || undefined,
-            pincode: targetPincode,
-          });
-          setServerQuote(freshQuote);
-          if (freshQuote?.pricingVersion) {
-            setExpectedPricingVersion(freshQuote.pricingVersion);
+          const fallbackServiceId = (cart.selectedService?.serviceId || cart.category?.serviceId || '').trim();
+          const quoteItems =
+            cart.items.length > 0
+              ? cart.items.filter((it) => UUID_REGEX.test(it.serviceId))
+              : [];
+          if (quoteItems.length > 1) {
+            const quotes = await Promise.all(
+              quoteItems.map((it) =>
+                servicesApi.quoteService(it.serviceId, {
+                  quantity: Math.max(1, Number(it.quantity) || 1),
+                  durationId: it.durationId,
+                  requestedDurationMinutes: it.requestedDurationMinutes || it.estimatedMinutes,
+                  packageId: it.packageId,
+                  subServiceId: it.legacySubServiceId,
+                  addons: it.selectedAddons
+                    .filter((a) => UUID_REGEX.test(a.addon.addonId))
+                    .map((a) => ({ addonId: a.addon.addonId, quantity: Math.max(1, Number(a.quantity) || 1) })),
+                  pincode: targetPincode,
+                })
+              )
+            );
+            quotes.forEach((q) => {
+              if (q?.serviceId) {
+                syncCatalogServiceUpdate({
+                  serviceId: q.serviceId,
+                  pricingVersion: q.pricingVersion,
+                  basePrice: q.unitPrice,
+                  minDurationMinutes: q.estimatedMinutes,
+                  gstPercentage: q.gstPercentage,
+                  requireConfirmedQuote: q.requireConfirmedQuote,
+                  pricingType: q.pricingType,
+                });
+              }
+            });
+            const baseSubtotal = quotes.reduce((s, q) => s + Number(q.baseSubtotal || 0), 0);
+            const addonTotal = quotes.reduce((s, q) => s + Number(q.addonTotal || 0), 0);
+            const platformFee = quotes.reduce((s, q) => s + Number(q.platformFee || 0), 0);
+            const taxAmount = quotes.reduce((s, q) => s + Number(q.taxAmount || 0), 0);
+            const discountAmount = Math.min(baseSubtotal, Number(cart.coupon?.discountAmount || 0));
+            const totalPayable = Math.max(0, baseSubtotal + addonTotal + platformFee + taxAmount - discountAmount);
+            const estimatedMinutes = quotes.reduce((s, q) => s + Number(q.estimatedMinutes || 60), 0);
+            const requireConfirmedQuote = quotes.some((q) => Boolean(q.requireConfirmedQuote));
+            setServerQuote({
+              ...quotes[0],
+              baseSubtotal,
+              addonTotal,
+              platformFee,
+              taxAmount,
+              discountAmount,
+              totalPayable,
+              estimatedMinutes,
+              requireConfirmedQuote,
+            });
+            setQuoteConfirmed(false);
+            confirmedQuoteAmountRef.current = null;
+            idempotencyKeyRef.current = generateUUID();
+            Alert.alert(
+              'Price Updated',
+              `Cart pricing updated to ₹${Math.round(totalPayable).toLocaleString('en-IN')}. Review your Bill Summary and tap Place Booking to confirm.`
+            );
+          } else {
+            const activeAddons = cart.items.flatMap((i) =>
+              i.selectedAddons
+                .filter((a) => UUID_REGEX.test(a.addon.addonId))
+                .map((a) => ({
+                  addonId: a.addon.addonId,
+                  quantity: Math.max(1, Number(a.quantity) || 1),
+                }))
+            );
+            const freshQuote = await servicesApi.quoteService(fallbackServiceId, {
+              quantity: Math.max(1, Number(firstSelectedItem?.quantity) || 1),
+              durationId: firstSelectedItem?.durationId,
+              requestedDurationMinutes:
+                firstSelectedItem?.requestedDurationMinutes || firstSelectedItem?.estimatedMinutes,
+              packageId: firstSelectedItem?.packageId,
+              subServiceId: firstSelectedItem?.legacySubServiceId,
+              addons: activeAddons.length > 0 ? activeAddons : undefined,
+              couponCode: cart.coupon?.code || undefined,
+              pincode: targetPincode,
+            });
+            setServerQuote(freshQuote);
+            if (freshQuote?.pricingVersion) {
+              setExpectedPricingVersion(freshQuote.pricingVersion);
+              syncCatalogServiceUpdate({
+                serviceId: fallbackServiceId,
+                pricingVersion: freshQuote.pricingVersion,
+                basePrice: freshQuote.unitPrice,
+                minDurationMinutes: freshQuote.estimatedMinutes,
+                gstPercentage: freshQuote.gstPercentage,
+                requireConfirmedQuote: freshQuote.requireConfirmedQuote,
+                pricingType: freshQuote.pricingType,
+              });
+            }
+            setQuoteConfirmed(false);
+            confirmedQuoteAmountRef.current = null;
+            idempotencyKeyRef.current = generateUUID();
+            Alert.alert(
+              'Price Updated',
+              `Service pricing updated to ₹${Math.round(freshQuote.totalPayable).toLocaleString('en-IN')} (v${freshQuote.pricingVersion || 'latest'}). Review your Bill Summary and tap Place Booking to confirm.`
+            );
           }
-          idempotencyKeyRef.current = generateUUID();
-          Alert.alert(
-            'Price Updated',
-            `Service pricing updated to ₹${Math.round(freshQuote.totalPayable).toLocaleString('en-IN')} (v${freshQuote.pricingVersion || 'latest'}). Review your Bill Summary and tap Place Booking to confirm.`
-          );
         } catch {
+          idempotencyKeyRef.current = generateUUID();
           Alert.alert(
             'Price Changed During Checkout',
             e?.message || 'Service pricing changed recently. Please review and reconfirm.'
@@ -884,9 +1101,17 @@ export default function SummaryScreen() {
                       {item.serviceName}
                       {item.quantity > 1 ? ` × ${item.quantity}` : ''}
                     </Text>
-                    {item.durationLabel || item.packageName ? (
+                    {item.durationLabel || item.requestedDurationMinutes || item.packageName ? (
                       <Text style={styles.serviceRowAddons}>
-                        {[item.packageName, item.durationLabel].filter(Boolean).join(' • ')}
+                        {[
+                          item.packageName,
+                          item.durationLabel ||
+                            (item.requestedDurationMinutes
+                              ? formatReadableDuration(item.requestedDurationMinutes)
+                              : undefined),
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')}
                       </Text>
                     ) : null}
                     {item.selectedAddons.length > 0 && (
@@ -936,6 +1161,55 @@ export default function SummaryScreen() {
               >
                 <Text style={styles.addMoreServicesText}>+ Add another service</Text>
               </Pressable>
+              {cart.items.length === 1 && summaryDurationOptions.length > 1 ? (
+                <View style={styles.durationAdjustBox}>
+                  <Text style={styles.durationAdjustTitle}>Adjust Service Duration</Text>
+                  <View style={styles.durationAdjustGrid}>
+                    {summaryDurationOptions.map((opt) => {
+                      const activeDurId = primaryCartItem?.durationId;
+                      const activeMins =
+                        primaryCartItem?.requestedDurationMinutes || primaryCartItem?.estimatedMinutes;
+                      const isSel = activeDurId && !opt.synthetic
+                        ? activeDurId === opt.durationId
+                        : activeMins === opt.minutes;
+                      return (
+                        <Pressable
+                          key={opt.durationId}
+                          style={[styles.durationAdjustCard, isSel && styles.durationAdjustCardActive]}
+                          onPress={() => {
+                            if (primaryCartItem) {
+                              updateItemDuration({
+                                serviceId: primaryCartItem.serviceId,
+                                durationId: opt.synthetic ? undefined : opt.durationId,
+                                durationLabel: opt.label,
+                                requestedDurationMinutes: opt.minutes,
+                                unitPrice: opt.price,
+                              });
+                            }
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.durationAdjustLabel,
+                              isSel && styles.durationAdjustLabelActive,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.durationAdjustPrice,
+                              isSel && styles.durationAdjustPriceActive,
+                            ]}
+                          >
+                            ₹{Math.round(opt.price).toLocaleString('en-IN')}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
             </>
           ) : cart.selectedService ? (
             <View style={styles.serviceRow}>
@@ -1226,6 +1500,15 @@ export default function SummaryScreen() {
             </View>
           ) : null}
           <BillRow
+            label="Duration"
+            value={formatReadableDuration(
+              serverQuote?.estimatedMinutes ||
+                primaryCartItem?.requestedDurationMinutes ||
+                primaryCartItem?.estimatedMinutes ||
+                60
+            )}
+          />
+          <BillRow
             label="Service Subtotal"
             value={`₹${Math.round(serverQuote?.baseSubtotal ?? cart.subtotal).toLocaleString('en-IN')}`}
           />
@@ -1259,11 +1542,17 @@ export default function SummaryScreen() {
             value={`₹${Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')}`}
             highlight
           />
-          {(serverQuote?.requireConfirmedQuote ||
-            primaryCartItem?.requireConfirmedQuote ||
-            cart.selectedService?.pricingType === 'STARTING_FROM') && (
+          {requiresStartingFromConfirmation && (
             <Pressable
-              onPress={() => setQuoteConfirmed((v) => !v)}
+              onPress={() => {
+                setQuoteConfirmed((prev) => {
+                  const next = !prev;
+                  confirmedQuoteAmountRef.current = next
+                    ? Number(serverQuote?.baseSubtotal ?? cart.subtotal)
+                    : null;
+                  return next;
+                });
+              }}
               style={{
                 marginTop: 12,
                 padding: 12,
@@ -1749,5 +2038,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  durationAdjustBox: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 8,
+  },
+  durationAdjustTitle: {
+    fontFamily: Typography.fontFamily.bold,
+    fontSize: 12.5,
+    color: '#1E3A8A',
+  },
+  durationAdjustGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  durationAdjustCard: {
+    borderWidth: 1.5,
+    borderColor: '#DBEAFE',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    minWidth: 112,
+    gap: 2,
+  },
+  durationAdjustCardActive: {
+    borderColor: Colors.primary,
+    backgroundColor: '#EFF6FF',
+  },
+  durationAdjustLabel: {
+    fontFamily: Typography.fontFamily.semiBold,
+    fontSize: 12,
+    color: Colors.textPrimary,
+  },
+  durationAdjustLabelActive: {
+    color: '#1E3A8A',
+  },
+  durationAdjustPrice: {
+    fontFamily: Typography.fontFamily.bold,
+    fontSize: 13,
+    color: Colors.primary,
+  },
+  durationAdjustPriceActive: {
+    color: '#1D4ED8',
   },
 });

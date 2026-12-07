@@ -56,7 +56,6 @@ export default function RootLayout() {
 
   return (
     <QueryProvider>
-      <CatalogSyncBridge />
       <GestureHandlerRootView style={styles.root}>
         <SafeAreaProvider>
           <BottomSheetModalProvider>
@@ -65,6 +64,7 @@ export default function RootLayout() {
                 <LocationProvider>
                   <WalletProvider>
                     <CartProvider>
+                      <CatalogSyncBridge />
                       <StatusBar style="dark" />
                       <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
                         <Stack.Screen name="index" />
