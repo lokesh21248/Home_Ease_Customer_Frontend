@@ -78,6 +78,7 @@ function ServiceGridCard({
             source={{ uri: service.imageUrl }}
             style={styles.cardImage}
             contentFit="cover"
+            contentPosition="center"
             transition={150}
           />
         ) : (
@@ -375,7 +376,9 @@ const styles = StyleSheet.create({
   },
   imageWrap: {
     width: '100%',
-    height: 112,
+    aspectRatio: 1,
+    maxHeight: 200,
+    overflow: 'hidden',
     backgroundColor: '#EEF4FF',
     position: 'relative',
   },
