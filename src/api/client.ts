@@ -1,6 +1,6 @@
 /**
  * Centralized API layer for HomeEase Customer App.
- * Base URL: https://3-108-55-219.sslip.io/api/v1
+ * Base URL: https://52-65-234-74.sslip.io/api/v1
  *
  * Handles:
  *  - Auth token injection
@@ -15,7 +15,7 @@ import { getGuestAccess, listGuestAccess, saveGuestAccess } from '../services/gu
 import { bookingIdFromPath } from '../services/guestAccessRules';
 
 export const BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL || 'https://3-108-55-219.sslip.io/api/v1';
+  process.env.EXPO_PUBLIC_API_URL || 'https://52-65-234-74.sslip.io/api/v1';
 
 // ─── Storage Keys ────────────────────────────────────────────────────────────
 export const STORAGE_KEYS = {
@@ -1087,7 +1087,11 @@ export const servicesApi = {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     const suffix = cleanPin.length === 6 ? `?pincode=${encodeURIComponent(cleanPin)}` : '';
     const res = await request(`/services${suffix}`, {}, false);
-    return Array.isArray(res) ? res : [];
+    if (!Array.isArray(res) || res.some(row => !row || typeof row.serviceId !== 'string' ||
+        !row.serviceId.trim() || typeof row.name !== 'string' || !row.name.trim())) {
+      throw new Error('Invalid service catalog response');
+    }
+    return res;
   },
 
   getFeaturedServices: async (): Promise<BookableService[]> => {
@@ -1635,7 +1639,7 @@ export const bookingApi = {
 
 // ─── Dispatch Microservice ────────────────────────────────────────────────────
 export const DISPATCH_BASE_URL =
-  process.env.EXPO_PUBLIC_DISPATCH_API_URL || 'https://3-108-55-219.sslip.io/api/v1';
+  process.env.EXPO_PUBLIC_DISPATCH_API_URL || 'https://52-65-234-74.sslip.io/api/v1';
 
 export interface DispatchTriggerResponse {
   bookingId: string;
@@ -1682,9 +1686,9 @@ export interface TrackingSnapshot {
   serverTime: string;
 }
 export const TRACKING_BASE_URL =
-  process.env.EXPO_PUBLIC_TRACKING_API_URL || 'https://3-108-55-219.sslip.io/api/v1';
+  process.env.EXPO_PUBLIC_TRACKING_API_URL || 'https://52-65-234-74.sslip.io/api/v1';
 export const TRACKING_WS_URL =
-  process.env.EXPO_PUBLIC_TRACKING_WS_URL || 'wss://3-108-55-219.sslip.io/ws';
+  process.env.EXPO_PUBLIC_TRACKING_WS_URL || 'wss://52-65-234-74.sslip.io/ws';
 
 export interface TrackingLocationResponse {
   bookingId?: string;

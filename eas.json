@@ -9,16 +9,34 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_DISPATCH_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_TRACKING_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_TRACKING_WS_URL": "wss://52-65-234-74.sslip.io/ws"
       }
     },
     "preview": {
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_DISPATCH_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_TRACKING_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_TRACKING_WS_URL": "wss://52-65-234-74.sslip.io/ws"
       }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_DISPATCH_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_TRACKING_API_URL": "https://52-65-234-74.sslip.io/api/v1",
+        "EXPO_PUBLIC_TRACKING_WS_URL": "wss://52-65-234-74.sslip.io/ws"
+      }
     }
   },
   "submit": {

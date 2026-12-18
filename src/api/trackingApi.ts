@@ -1,8 +1,5 @@
-import { apiRequest } from './client';
+import { apiRequest, TRACKING_BASE_URL as TRACKING_API_URL } from './client';
 import type { GeoPoint } from './geoApi';
-
-const TRACKING_API_URL =
-  process.env.EXPO_PUBLIC_TRACKING_API_URL || 'https://3-108-55-219.sslip.io/api/v1';
 
 export interface ProviderLocation extends GeoPoint {
   bookingId?: string;
