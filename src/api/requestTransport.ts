@@ -41,3 +41,15 @@ export async function fetchWithTimeout(url: string, options: RequestInit, timeou
     source?.removeEventListener('abort', cancel);
   }
 }
+
+// Only share public GETs while pending. Never cache a PIN decision or share mutations.
+export function sharePendingReads<T>(read: (key: string) => Promise<T>) {
+  const pending = new Map<string, Promise<T>>();
+  return (key: string): Promise<T> => {
+    const current = pending.get(key);
+    if (current) return current;
+    const result = read(key).finally(() => pending.delete(key));
+    pending.set(key, result);
+    return result;
+  };
+}

@@ -13,7 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CUSTOMER_AUTH_ENABLED } from '../config/features';
 import { getGuestAccess, listGuestAccess, saveGuestAccess } from '../services/guestAccess';
 import { bookingIdFromPath } from '../services/guestAccessRules';
-import { fetchWithTimeout, gatewayUrls, RequestTimeout } from './requestTransport';
+import { fetchWithTimeout, gatewayUrls, RequestTimeout, sharePendingReads } from './requestTransport';
 
 const gateway = gatewayUrls(
   process.env.EXPO_PUBLIC_API_URL,
@@ -982,10 +982,21 @@ export const userApi = {
 };
 
 // ─── Catalog APIs ─────────────────────────────────────────────────────────────
-export const catalogApi = {
-  getBanners: (): Promise<Banner[]> => request('/banners', {}, false),
+const publicRead = sharePendingReads<unknown>(path => request(path, {}, false));
+const checkPin = sharePendingReads<ServiceabilityCheckResponse>(async pin => {
+  const data = await request<ServiceabilityCheckResponse>(
+    `/serviceability/check?pincode=${encodeURIComponent(pin)}`, {}, false,
+  );
+  if (typeof data?.serviceable !== 'boolean' || (data.pincode && String(data.pincode) !== pin)) {
+    throw new Error('Invalid service availability response');
+  }
+  return data;
+});
 
-  getCoupons: (): Promise<Coupon[]> => request('/coupons', {}, false),
+export const catalogApi = {
+  getBanners: (): Promise<Banner[]> => publicRead('/banners') as Promise<Banner[]>,
+
+  getCoupons: (): Promise<Coupon[]> => publicRead('/coupons') as Promise<Coupon[]>,
 
   getExploreServices: async (categoryId?: string): Promise<ExploreServiceItem[]> => {
     const endpoint = categoryId
@@ -998,7 +1009,7 @@ export const catalogApi = {
   getCategories: async (pincode?: string): Promise<BookableService[]> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     const suffix = cleanPin.length === 6 ? `?pincode=${encodeURIComponent(cleanPin)}` : '';
-    const res = await request(`/services${suffix}`, {}, false);
+    const res = await publicRead(`/services${suffix}`);
     return Array.isArray(res) ? res : [];
   },
 
@@ -1066,7 +1077,7 @@ export const servicesApi = {
   getServices: async (pincode?: string): Promise<BookableService[]> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     const suffix = cleanPin.length === 6 ? `?pincode=${encodeURIComponent(cleanPin)}` : '';
-    const res = await request(`/services${suffix}`, {}, false);
+    const res = await publicRead(`/services${suffix}`);
     if (!Array.isArray(res) || res.some(row => !row || typeof row.serviceId !== 'string' ||
         !row.serviceId.trim() || typeof row.name !== 'string' || !row.name.trim())) {
       throw new Error('Invalid service catalog response');
@@ -1075,7 +1086,7 @@ export const servicesApi = {
   },
 
   getFeaturedServices: async (): Promise<BookableService[]> => {
-    const res = await request('/services/featured', {}, false);
+    const res = await publicRead('/services/featured');
     return Array.isArray(res) ? res : [];
   },
 
@@ -1375,7 +1386,7 @@ export const bookingApi = {
         message: 'Location Not Serviceable: Please enter a valid 6-digit Indian PIN code.',
       };
     }
-    return request(`/serviceability/check?pincode=${encodeURIComponent(cleaned)}`, {}, false);
+    return checkPin(cleaned);
   },
 
   createBooking: (data: BookingRequest): Promise<Booking> => {

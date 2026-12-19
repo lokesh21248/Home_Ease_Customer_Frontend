@@ -3,7 +3,7 @@
  * serviceability verification against backend PostgreSQL schema, and confirmation dialogs.
  */
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import {
   UserCoordinates,
   FormattedAddress,
@@ -43,6 +43,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState<boolean>(false);
   const [permissionDenied, setPermissionDenied] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const checkVersion = useRef(0);
   const [serviceability, setServiceability] = useState<ServiceabilityCheckResponse | null>(null);
   const [checkingServiceability, setCheckingServiceability] = useState<boolean>(false);
   const [isConfirmationModalVisible, setIsConfirmationModalVisible] = useState<boolean>(false);
@@ -52,6 +53,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
    */
   const checkAddressServiceability = useCallback(
     async (pincode: string): Promise<ServiceabilityCheckResponse | null> => {
+      const version = ++checkVersion.current;
       const cleaned = (pincode || '').replace(/\D/g, '');
       if (cleaned.length !== 6) {
         const unserviceable: ServiceabilityCheckResponse = {
@@ -61,6 +63,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
           state: null,
           message: 'Location Not Serviceable: Please provide a valid 6-digit Indian PIN code.',
         };
+        setCheckingServiceability(false);
         setServiceability(unserviceable);
         return unserviceable;
       }
@@ -74,21 +77,16 @@ export function LocationProvider({ children }: { children: ReactNode }) {
             ? res.message || 'Great! HomeEase services are available in your area.'
             : res.message || 'Location Not Serviceable: We do not currently operate in this PIN code.',
         };
+        if (version !== checkVersion.current) return null;
         setServiceability(standardizedRes);
         return standardizedRes;
       } catch (err: any) {
         console.log('[LocationContext] Serviceability check notice:', err?.message || err);
-        const fallback: ServiceabilityCheckResponse = {
-          serviceable: false,
-          pincode: cleaned,
-          city: null,
-          state: null,
-          message: 'Location Not Serviceable: Unable to verify service availability in this area.',
-        };
-        setServiceability(fallback);
-        return fallback;
+        // A failed check gives no evidence about coverage in this PIN.
+        if (version === checkVersion.current) setServiceability(null);
+        return null;
       } finally {
-        setCheckingServiceability(false);
+        if (version === checkVersion.current) setCheckingServiceability(false);
       }
     },
     []
@@ -129,6 +127,8 @@ export function LocationProvider({ children }: { children: ReactNode }) {
     if (formatted.pincode && /^\d{6}$/.test(formatted.pincode)) {
       void checkAddressServiceability(formatted.pincode);
     } else {
+      ++checkVersion.current;
+      setCheckingServiceability(false);
       setServiceability({
         serviceable: false,
         pincode: '',
@@ -194,6 +194,8 @@ export function LocationProvider({ children }: { children: ReactNode }) {
       if (locationData.address.pincode && /^\d{6}$/.test(locationData.address.pincode)) {
         void checkAddressServiceability(locationData.address.pincode);
       } else {
+        ++checkVersion.current;
+        setCheckingServiceability(false);
         setServiceability({
           serviceable: false,
           pincode: '',

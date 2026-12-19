@@ -51,3 +51,23 @@ test('HTTP errors and transport failures remain distinct', async t => {
   globalThis.fetch.mock.mockImplementation(async () => { throw new TypeError('offline'); });
   await assert.rejects(fetchWithTimeout('test', {}), /offline/);
 });
+
+test('concurrent checks share a request per PIN and a later check reads fresh data', async () => {
+  let calls = 0;
+  const check = transport.sharePendingReads(async pin => ({ pin, id: ++calls }));
+  const first = check('500078');
+  assert.equal(first, check('500078'));
+  assert.equal((await check('500010')).pin, '500010');
+  assert.equal((await first).id, 1);
+  assert.equal((await check('500078')).id, 3);
+});
+
+test('a failed availability check does not block a retry', async () => {
+  let attempts = 0;
+  const check = transport.sharePendingReads(async () => {
+    if (++attempts === 1) throw new Error('offline');
+    return true;
+  });
+  await assert.rejects(check('500078'), /offline/);
+  assert.equal(await check('500078'), true);
+});

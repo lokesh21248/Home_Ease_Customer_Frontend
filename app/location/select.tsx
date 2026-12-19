@@ -76,6 +76,7 @@ export default function LocationSelectScreen() {
   const [pinResult, setPinResult] = useState<{
     pincode: string;
     serviceable: boolean;
+    retryable?: boolean;
     city?: string | null;
     state?: string | null;
     areaName?: string | null;
@@ -156,7 +157,8 @@ export default function LocationSelectScreen() {
         serviceable: false,
         city: null,
         state: null,
-        message: 'Location Not Serviceable: Unable to verify service availability in this PIN code.',
+        retryable: true,
+        message: 'Check your connection and try again.',
       });
     } finally {
       setCheckingPin(false);
@@ -269,6 +271,9 @@ export default function LocationSelectScreen() {
               serviceMsg = check.message;
             } catch (err: any) {
               console.warn('[LocationSelect] Serviceability check error:', err);
+              setVerifyingServiceability(false);
+              Alert.alert('Availability not verified', 'Check your connection and try again.');
+              return;
             }
           }
 
@@ -376,8 +381,8 @@ export default function LocationSelectScreen() {
     } catch {
       setVerifyingServiceability(false);
       Alert.alert(
-        'Location Not Serviceable',
-        'Unable to verify service availability in this PIN code. Bookings outside supported areas are not allowed.'
+        'Availability not verified',
+        'Check your connection and try again.'
       );
       return;
     }
@@ -423,8 +428,8 @@ export default function LocationSelectScreen() {
     } catch {
       setVerifyingServiceability(false);
       Alert.alert(
-        'Location Not Serviceable',
-        'Unable to verify serviceability for this address. Bookings outside supported areas are not allowed.'
+        'Availability not verified',
+        'Check your connection and try again.'
       );
       return;
     }
@@ -612,7 +617,7 @@ export default function LocationSelectScreen() {
                       >
                         {pinResult.serviceable
                           ? 'Active Service Area'
-                          : 'Location Not Serviceable'}
+                          : pinResult.retryable ? 'Availability not verified' : 'Location Not Serviceable'}
                       </Text>
                       <Text
                         style={[

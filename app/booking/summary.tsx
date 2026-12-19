@@ -111,8 +111,10 @@ export default function SummaryScreen() {
   const [recipientPincode, setRecipientPincode] = useState('');
 
   // Live address serviceability state for the summary view
+  const [checkAttempt, setCheckAttempt] = useState(0);
   const [addressServiceability, setAddressServiceability] = useState<{
     checking: boolean;
+    retryable?: boolean;
     serviceable: boolean;
     pincode: string;
     message: string;
@@ -330,7 +332,8 @@ export default function SummaryScreen() {
             checking: false,
             serviceable: false,
             pincode: pin,
-            message: 'Location Not Serviceable: Unable to verify PIN code serviceability.',
+            retryable: true,
+            message: 'Could not verify availability. Check your connection and retry.',
           });
         }
       }
@@ -341,7 +344,7 @@ export default function SummaryScreen() {
     return () => {
       isMounted = false;
     };
-  }, [cart.selectedAddress, userLoc.address, isForFriend, recipientPincode]);
+  }, [cart.selectedAddress, userLoc.address, isForFriend, recipientPincode, checkAttempt]);
 
   // Auto-fetch and select user's active selected address or saved address if not already selected
   useEffect(() => {
@@ -595,8 +598,8 @@ export default function SummaryScreen() {
       } catch (checkErr: any) {
         console.warn('[BookingSummary] Serviceability pre-check error:', checkErr);
         Alert.alert(
-          'Location Not Serviceable',
-          `Unable to verify service availability for PIN code ${targetPincode}. Bookings outside supported areas are not permitted.`
+          'Availability not verified',
+          `Could not reach HomeEase for PIN ${targetPincode}. Please retry. No booking was placed.`
         );
         return;
       }
@@ -1331,7 +1334,7 @@ export default function SummaryScreen() {
                     <View style={styles.unserviceableWarningBox}>
                       <AlertTriangle size={14} color="#DC2626" />
                       <Text style={styles.unserviceableWarningText}>
-                        Location Not Serviceable: {addressServiceability.message}
+                        {addressServiceability.message}
                       </Text>
                     </View>
                   )
@@ -1393,7 +1396,7 @@ export default function SummaryScreen() {
                   <View style={styles.unserviceableWarningBox}>
                     <AlertTriangle size={15} color="#DC2626" />
                     <Text style={styles.unserviceableWarningText}>
-                      Location Not Serviceable: {addressServiceability.message || 'Bookings outside supported areas are not permitted.'}
+                      {addressServiceability.message || 'Bookings outside supported areas are not permitted.'}
                     </Text>
                   </View>
                 )}
@@ -1603,15 +1606,15 @@ export default function SummaryScreen() {
         <TouchableOpacity
           style={[
             styles.placeBtn,
-            addressServiceability && !addressServiceability.serviceable && styles.placeBtnDisabled,
+            addressServiceability && !addressServiceability.retryable && !addressServiceability.serviceable && styles.placeBtnDisabled,
           ]}
-          onPress={handlePlaceBooking}
-          disabled={bookingLoading}
+          onPress={addressServiceability?.retryable ? () => setCheckAttempt(n => n + 1) : handlePlaceBooking}
+          disabled={bookingLoading || !!addressServiceability?.checking}
           activeOpacity={0.85}
         >
           <LinearGradient
             colors={
-              addressServiceability && !addressServiceability.serviceable
+              addressServiceability && !addressServiceability.retryable && !addressServiceability.serviceable
                 ? ['#9CA3AF', '#6B7280']
                 : [Colors.primary, Colors.primaryDark]
             }
@@ -1624,7 +1627,9 @@ export default function SummaryScreen() {
               </View>
             ) : (
               <Text style={styles.placeBtnText}>
-                {addressServiceability && !addressServiceability.serviceable
+                {addressServiceability?.checking ? 'Checking availability…'
+                  : addressServiceability?.retryable ? 'Retry availability check'
+                  : addressServiceability && !addressServiceability.serviceable
                   ? 'Location Not Serviceable'
                   : 'Place Booking'}
               </Text>
