@@ -40,6 +40,7 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
     if (svc.status === 'DRAFT' || svc.status === 'ARCHIVED') continue;
     if (svc.serviceableForPincode === false) continue;
 
+    if (svc.instantBookingEnabled === false && svc.scheduledBookingEnabled === false) continue;
     if (seenIds.has(serviceId)) continue;
     seenIds.add(serviceId);
 
@@ -51,8 +52,8 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
     const rawPrice = Number(svc.basePrice ?? svc.startingPrice ?? 0);
     const basePrice = Number.isFinite(rawPrice) && rawPrice >= 0 ? rawPrice : 0;
 
-    const rawMinutes = Number(svc.minDurationMinutes ?? svc.estimatedMinutes ?? 60);
-    const estimatedMinutes = Number.isFinite(rawMinutes) && rawMinutes > 0 ? Math.round(rawMinutes) : 60;
+    const rawMinutes = Number(svc.minDurationMinutes ?? svc.defaultDurationMinutes ?? svc.estimatedMinutes);
+    const estimatedMinutes = Number.isFinite(rawMinutes) && rawMinutes > 0 ? Math.round(rawMinutes) : undefined;
 
     const bookingTypes =
       Array.isArray(svc.bookingTypes) && svc.bookingTypes.length > 0
@@ -78,7 +79,7 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
       isActive: true,
       isFeatured: Boolean(svc.isFeatured),
       displayOrder: Number.isFinite(Number(svc.displayOrder)) ? Number(svc.displayOrder) : 0,
-      bookingTypes: bookingTypes.length > 0 ? bookingTypes : ['INSTANT', 'SCHEDULED'],
+      bookingTypes,
       subServices: Array.isArray(svc.subServices) ? svc.subServices : [],
     });
   }
@@ -90,10 +91,11 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
   });
 }
 
-export function useServices(pincode?: string) {
+export function useServices(pincode?: string, enabled = true) {
   const cleanPin = (pincode || '').replace(/\D/g, '');
   const activePin = cleanPin.length === 6 ? cleanPin : undefined;
   return useQuery<BookableService[]>({
+    enabled,
     queryKey: queryKeys.services(activePin),
     queryFn: async () => {
       const data = await servicesApi.getServices(activePin);
@@ -101,7 +103,7 @@ export function useServices(pincode?: string) {
     },
     staleTime: 3 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
-    retry: 2,
+    retry: false,
     refetchOnWindowFocus: true,
   });
 }
@@ -115,7 +117,7 @@ export function useFeaturedServices() {
     },
     staleTime: 3 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
-    retry: 2,
+    retry: false,
     refetchOnWindowFocus: true,
   });
 }

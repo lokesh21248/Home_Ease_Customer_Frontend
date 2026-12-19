@@ -57,15 +57,20 @@ export function HomeScreen() {
     ).length;
   }, [bookings]);
 
+  const { checkAddressServiceability } = userLoc;
+  const locationPin = userLoc.address?.pincode;
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['services'] }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.categories() }),
-      queryClient.invalidateQueries({ queryKey: ['myBookings'] }),
-    ]);
-    setRefreshing(false);
-  }, []);
+    try {
+      const refreshes = [
+        ['services'], queryKeys.categories(), ['myBookings'], queryKeys.banners(), queryKeys.coupons(),
+      ].map(queryKey => queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }));
+      if (locationPin) refreshes.push(checkAddressServiceability(locationPin).then(() => undefined));
+      await Promise.all(refreshes);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [locationPin, checkAddressServiceability]);
 
   const handleLocationPress = () => {
     router.push('/location/select');

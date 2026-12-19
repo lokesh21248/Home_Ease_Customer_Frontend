@@ -1,6 +1,6 @@
 /**
  * Centralized API layer for HomeEase Customer App.
- * Base URL: https://3-108-55-219.sslip.io/api/v1
+ * Base URL: https://52-65-234-74.sslip.io/api/v1
  *
  * Handles:
  *  - Auth token injection
@@ -13,9 +13,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CUSTOMER_AUTH_ENABLED } from '../config/features';
 import { getGuestAccess, listGuestAccess, saveGuestAccess } from '../services/guestAccess';
 import { bookingIdFromPath } from '../services/guestAccessRules';
+import { fetchWithTimeout, gatewayUrls, RequestTimeout, sharePendingReads } from './requestTransport';
 
-export const BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL || 'https://3-108-55-219.sslip.io/api/v1';
+const gateway = gatewayUrls(
+  process.env.EXPO_PUBLIC_API_URL,
+  process.env.EXPO_PUBLIC_DISPATCH_API_URL,
+  process.env.EXPO_PUBLIC_TRACKING_API_URL,
+  process.env.EXPO_PUBLIC_TRACKING_WS_URL,
+);
+export const BASE_URL = gateway.base;
 
 // ─── Storage Keys ────────────────────────────────────────────────────────────
 export const STORAGE_KEYS = {
@@ -443,7 +449,7 @@ export interface Booking {
   confirmedQuoteAmount?: number;
 }
 
-export const API_URL = process.env.EXPO_PUBLIC_API_URL || BASE_URL;
+export const API_URL = BASE_URL;
 
 // ─── HTTP Client & Errors ───────────────────────────────────────────────────
 export class ApiError extends Error {
@@ -547,28 +553,6 @@ export async function getAuthHeaders(
   return headers;
 }
 
-async function fetchWithTimeout(
-  url: string,
-  options: RequestInit,
-  timeoutMs = 20000,
-): Promise<Response> {
-  const controller = new AbortController();
-  const sourceSignal = options.signal;
-  const abortFromSource = () => controller.abort();
-  if (sourceSignal?.aborted) {
-    controller.abort();
-  } else if (sourceSignal) {
-    sourceSignal.addEventListener('abort', abortFromSource, { once: true });
-  }
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
-    sourceSignal?.removeEventListener('abort', abortFromSource);
-  }
-}
-
 /**
  * Creates a booking. Without customer sign-in the server answers with the booking and a credential for it, which is
  * stored before the booking is handed back so tracking works immediately.
@@ -665,16 +649,9 @@ async function request<T>(
     if (err instanceof ApiError) {
       throw err;
     }
-    const isCancelledOrTimeout =
-      err?.name === 'AbortError' ||
-      (typeof err?.message === 'string' &&
-        (err.message.toLowerCase().includes('cancel') ||
-          err.message.toLowerCase().includes('aborted') ||
-          err.message.toLowerCase().includes('timeout')));
-
-    if (isCancelledOrTimeout) {
+    if (err instanceof RequestTimeout || err?.name === 'TimeoutError') {
       if (!isSilent) {
-        console.warn(`[API Timeout] Request timed out or was cancelled for ${endpoint}`);
+        console.warn(`[API Timeout] ${endpoint.split('?')[0]} after ${timeoutMs} ms`);
       }
       if (endpoint.startsWith('/bookings')) {
         throw new ApiError(
@@ -683,6 +660,9 @@ async function request<T>(
         );
       }
       throw new ApiError(408, `Request timed out for ${endpoint}`);
+    }
+    if (options.signal?.aborted || err?.name === 'AbortError') {
+      throw err;
     }
     if (!isSilent) {
       console.warn(`[API Network Error] ${endpoint}:`, err?.message || err);
@@ -700,7 +680,7 @@ export async function apiRequest<T>(
   token?: string,
   options: RequestInit = {}
 ): Promise<T> {
-  let baseUrl = process.env.EXPO_PUBLIC_API_URL || BASE_URL;
+  let baseUrl = BASE_URL;
   if (!baseUrl) {
     throw new Error('EXPO_PUBLIC_API_URL is not configured');
   }
@@ -1002,10 +982,21 @@ export const userApi = {
 };
 
 // ─── Catalog APIs ─────────────────────────────────────────────────────────────
-export const catalogApi = {
-  getBanners: (): Promise<Banner[]> => request('/banners', {}, false),
+const publicRead = sharePendingReads<unknown>(path => request(path, {}, false));
+const checkPin = sharePendingReads<ServiceabilityCheckResponse>(async pin => {
+  const data = await request<ServiceabilityCheckResponse>(
+    `/serviceability/check?pincode=${encodeURIComponent(pin)}`, {}, false,
+  );
+  if (typeof data?.serviceable !== 'boolean' || (data.pincode && String(data.pincode) !== pin)) {
+    throw new Error('Invalid service availability response');
+  }
+  return data;
+});
 
-  getCoupons: (): Promise<Coupon[]> => request('/coupons', {}, false),
+export const catalogApi = {
+  getBanners: (): Promise<Banner[]> => publicRead('/banners') as Promise<Banner[]>,
+
+  getCoupons: (): Promise<Coupon[]> => publicRead('/coupons') as Promise<Coupon[]>,
 
   getExploreServices: async (categoryId?: string): Promise<ExploreServiceItem[]> => {
     const endpoint = categoryId
@@ -1018,7 +1009,7 @@ export const catalogApi = {
   getCategories: async (pincode?: string): Promise<BookableService[]> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     const suffix = cleanPin.length === 6 ? `?pincode=${encodeURIComponent(cleanPin)}` : '';
-    const res = await request(`/services${suffix}`, {}, false);
+    const res = await publicRead(`/services${suffix}`);
     return Array.isArray(res) ? res : [];
   },
 
@@ -1086,12 +1077,16 @@ export const servicesApi = {
   getServices: async (pincode?: string): Promise<BookableService[]> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     const suffix = cleanPin.length === 6 ? `?pincode=${encodeURIComponent(cleanPin)}` : '';
-    const res = await request(`/services${suffix}`, {}, false);
-    return Array.isArray(res) ? res : [];
+    const res = await publicRead(`/services${suffix}`);
+    if (!Array.isArray(res) || res.some(row => !row || typeof row.serviceId !== 'string' ||
+        !row.serviceId.trim() || typeof row.name !== 'string' || !row.name.trim())) {
+      throw new Error('Invalid service catalog response');
+    }
+    return res;
   },
 
   getFeaturedServices: async (): Promise<BookableService[]> => {
-    const res = await request('/services/featured', {}, false);
+    const res = await publicRead('/services/featured');
     return Array.isArray(res) ? res : [];
   },
 
@@ -1391,7 +1386,7 @@ export const bookingApi = {
         message: 'Location Not Serviceable: Please enter a valid 6-digit Indian PIN code.',
       };
     }
-    return request(`/serviceability/check?pincode=${encodeURIComponent(cleaned)}`, {}, false);
+    return checkPin(cleaned);
   },
 
   createBooking: (data: BookingRequest): Promise<Booking> => {
@@ -1634,8 +1629,7 @@ export const bookingApi = {
 };
 
 // ─── Dispatch Microservice ────────────────────────────────────────────────────
-export const DISPATCH_BASE_URL =
-  process.env.EXPO_PUBLIC_DISPATCH_API_URL || 'https://3-108-55-219.sslip.io/api/v1';
+export const DISPATCH_BASE_URL = gateway.dispatch;
 
 export interface DispatchTriggerResponse {
   bookingId: string;
@@ -1681,10 +1675,8 @@ export interface TrackingSnapshot {
   pinLockedUntil?: string | null;
   serverTime: string;
 }
-export const TRACKING_BASE_URL =
-  process.env.EXPO_PUBLIC_TRACKING_API_URL || 'https://3-108-55-219.sslip.io/api/v1';
-export const TRACKING_WS_URL =
-  process.env.EXPO_PUBLIC_TRACKING_WS_URL || 'wss://3-108-55-219.sslip.io/ws';
+export const TRACKING_BASE_URL = gateway.tracking;
+export const TRACKING_WS_URL = gateway.socket;
 
 export interface TrackingLocationResponse {
   bookingId?: string;
@@ -2391,4 +2383,3 @@ export const cartApi = {
     );
   },
 };
-

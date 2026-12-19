@@ -31,7 +31,7 @@ export const AddressConfirmationModal: React.FC<AddressConfirmationModalProps> =
   onConfirm,
   onSelectManual,
 }) => {
-  const { address, serviceability, checkingServiceability, confirmLocation } = useUserLocation();
+  const { address, serviceability, checkingServiceability, checkAddressServiceability, confirmLocation } = useUserLocation();
 
   const handleConfirm = async () => {
     await confirmLocation();
@@ -48,6 +48,7 @@ export const AddressConfirmationModal: React.FC<AddressConfirmationModalProps> =
     }
   };
 
+  const retryPin = !serviceability && address?.pincode;
   const isServiceable = serviceability?.serviceable === true;
 
   return (
@@ -117,10 +118,10 @@ export const AddressConfirmationModal: React.FC<AddressConfirmationModalProps> =
               <View style={[styles.statusBanner, styles.statusBannerWarning]}>
                 <AlertTriangle size={18} color="#DC2626" />
                 <View style={styles.statusTextCol}>
-                  <Text style={styles.statusWarningTitle}>Location Not Serviceable</Text>
+                  <Text style={styles.statusWarningTitle}>{serviceability ? 'Location Not Serviceable' : 'Availability not verified'}</Text>
                   <Text style={styles.statusWarningSub}>
                     {serviceability?.message ||
-                      'We do not currently operate in this PIN code. Bookings outside supported areas are not allowed.'}
+                      'Check your connection and try again.'}
                   </Text>
                 </View>
               </View>
@@ -132,14 +133,14 @@ export const AddressConfirmationModal: React.FC<AddressConfirmationModalProps> =
             <Pressable
               style={[
                 styles.confirmBtn,
-                (!isServiceable || checkingServiceability) && styles.confirmBtnDisabled,
+                ((!isServiceable && !retryPin) || checkingServiceability) && styles.confirmBtnDisabled,
               ]}
-              onPress={handleConfirm}
-              disabled={!isServiceable || checkingServiceability}
+              onPress={retryPin ? () => void checkAddressServiceability(retryPin) : handleConfirm}
+              disabled={(!isServiceable && !retryPin) || checkingServiceability}
               accessibilityRole="button"
-              accessibilityLabel="Confirm and Deliver Here"
+              accessibilityLabel={retryPin ? 'Retry availability check' : 'Confirm and Deliver Here'}
             >
-              <Text style={styles.confirmBtnText}>Confirm & Deliver Here</Text>
+              <Text style={styles.confirmBtnText}>{retryPin ? 'Retry availability check' : 'Confirm & Deliver Here'}</Text>
               <ArrowRight size={16} color="#FFFFFF" />
             </Pressable>
 

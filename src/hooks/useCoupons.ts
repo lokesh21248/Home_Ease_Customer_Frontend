@@ -17,9 +17,8 @@ export function useCoupons() {
     queryFn: () => catalogApi.getCoupons(),
     staleTime: 5 * 60 * 1000,
     gcTime: 30 * 60 * 1000,
-    retry: 2,
+    retry: false,
     refetchOnWindowFocus: true,
     placeholderData: [],
   });
 }
-
