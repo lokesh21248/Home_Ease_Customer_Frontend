@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { BookableService } from '../../src/api/client';
 import { CartSummaryBar } from '../../src/components/common/CartSummaryBar';
-import { getHeaderTopPadding, getScrollBottomPadding } from '../../src/constants/layout';
+import { getHeaderTopPadding } from '../../src/constants/layout';
 import { useCart } from '../../src/context/CartContext';
 import { useServices } from '../../src/hooks/useServices';
 import { useUserLocation } from '../../src/hooks/useUserLocation';
@@ -87,7 +87,7 @@ export default function AllServicesScreen() {
           keyExtractor={item => item.serviceId}
           columnWrapperStyle={{ gap: GAP, alignItems: 'stretch' }}
           contentContainerStyle={{ padding: PAD, gap: 14,
-            paddingBottom: getScrollBottomPadding(insets.bottom) + (cart.items.length ? 78 : 0) }}
+            paddingBottom: PAD }}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} colors={[BLUE]} />}
           renderItem={({ item }) => {
             const selected = isServiceSelected(item.serviceId);

@@ -1,196 +1,107 @@
-import React from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView, ActivityIndicator } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Alert, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../constants/theme';
+import * as Clipboard from 'expo-clipboard';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Typography } from '../../constants/theme';
 import { useCoupons } from '../../hooks/useCoupons';
-import { Coupon } from '../../api/client';
+import { useLanguage } from '../../i18n';
+import type { Coupon } from '../../api/client';
+import { rupees, visibleCoupons } from './homeCatalog';
+import { Tap } from '../common/Tap';
 
-export function HomeOffersSection() {
-  const { data: coupons = [], isLoading, isError } = useCoupons();
-
-  if (!isLoading && (isError || coupons.length === 0)) {
-    return null;
-  }
-
-  const activeCoupons = coupons.filter((c) => c.isActive !== false);
-
-  if (!isLoading && activeCoupons.length === 0) {
-    return null;
-  }
-
-  const handleOfferPress = (_coupon: Coupon) => {
-    router.push('/(tabs)/categories');
+function Ticket({ coupon, width }: { coupon: Coupon; width: number }) {
+  const { t, language } = useLanguage();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const te = language === 'te';
+  const value = coupon.discountType === 'PERCENTAGE'
+    ? coupon.discountVal + '%' : rupees(Number(coupon.discountVal));
+  const title = te ? value + ' తగ్గింపు' : (coupon.discountType === 'PERCENTAGE' ? '' : 'Flat ') + value + ' Off';
+  const minimum = Number(coupon.minOrderValue);
+  const cap = Number(coupon.maxDiscountAmount);
+  const subtitle = minimum > 0 ? (te ? rupees(minimum) + ' పై ఆర్డర్లకు' : 'On orders above ' + rupees(minimum))
+    : cap > 0 ? (te ? 'గరిష్ఠ తగ్గింపు ' : 'Save up to ') + rupees(cap) : t('couponHint');
+  const copy = async () => {
+    try {
+      const ok = await Clipboard.setStringAsync(coupon.code);
+      if (!ok) throw new Error('Clipboard unavailable');
+      setCopied(true);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      Alert.alert(t('copyFailed'), coupon.code);
+    }
   };
-
-  const badgeColors = ['#EFF6FF', '#ECFDF5', '#FEF3C7', '#F3E8FF'];
+  const compact = width < 164;
 
   return (
-    <View style={styles.container}>
-      <View style={styles.headerRow}>
-        <View style={styles.titleRow}>
-          <Ionicons name="pricetag" size={18} color={Colors.primary} style={{ marginRight: 6 }} />
-          <Text style={styles.sectionTitle}>Exclusive Offers & Passes</Text>
+    <Tap scale={0.975} style={[styles.ticket, { width }]} onPress={copy}
+      accessibilityLabel={[title, subtitle, copied ? t('copied') : t('copyOffer'), coupon.code].join(', ')}>
+      <LinearGradient colors={['#EFF8FF', '#E6F6FF']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+        style={[styles.fill, compact && styles.compact]}>
+        <Text style={[styles.title, compact && { fontSize: 16 }]}>{title}</Text>
+        <Text style={[styles.subtitle, compact && { fontSize: 11.5 }]}>{subtitle}</Text>
+        <View style={styles.grow} />
+        <View style={[styles.code, compact && styles.compactCode, copied && styles.success]}>
+          <Text style={[styles.codeText, compact && { fontSize: 12 }, copied && styles.successText]} adjustsFontSizeToFit
+            numberOfLines={1} minimumFontScale={0.7} accessibilityLiveRegion="polite">
+            {copied ? t('copied') : coupon.code}
+          </Text>
+          <Ionicons name={copied ? 'checkmark-circle' : 'copy-outline'} size={16} color={copied ? '#087C44' : BLUE} />
         </View>
+      </LinearGradient>
+      <View style={[styles.notch, styles.left]} />
+      <View style={[styles.notch, styles.right]} />
+    </Tap>
+  );
+}
+
+export function HomeOffersSection() {
+  const { data } = useCoupons();
+  const { t } = useLanguage();
+  const { width, fontScale, height } = useWindowDimensions();
+  const offers = visibleCoupons(Array.isArray(data) ? data : []);
+  if (!offers.length) return null;
+  const twoAcross = (width - 44) / fontScale >= 264;
+  const cardWidth = Math.floor(Math.min(268, twoAcross ? (width - 44) / 2 : width - 62));
+
+  return (
+    <View style={[styles.section, height < 750 && { marginTop: 7 }]}>
+      <View style={[styles.heading, height < 750 && { marginBottom: 8 }]}>
+        <Ionicons name="pricetag" size={20} color={BLUE} />
+        <Text style={styles.label} accessibilityRole="header">{t('exclusiveOffers')}</Text>
       </View>
-
-      {isLoading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="small" color={Colors.primary} />
-          <Text style={styles.loadingText}>Checking active offers...</Text>
-        </View>
-      ) : (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-        >
-          {activeCoupons.map((coupon, index) => {
-            const isPercent = coupon.discountType === 'PERCENTAGE';
-            const title = isPercent
-              ? `${coupon.discountVal}% Off`
-              : `Flat ₹${Math.round(coupon.discountVal)} Off`;
-
-            const description = coupon.minOrderValue
-              ? `On orders above ₹${Math.round(coupon.minOrderValue)}`
-              : coupon.maxDiscountAmount
-              ? `Max discount up to ₹${Math.round(coupon.maxDiscountAmount)}`
-              : 'Valid on your home service booking';
-
-            const tag = isPercent ? `${Math.round(coupon.discountVal)}% OFF` : 'PROMO';
-            const badgeBg = badgeColors[index % badgeColors.length];
-
-            return (
-              <Pressable
-                key={coupon.couponId || `coupon-${index}`}
-                style={({ pressed }) => [styles.offerCard, pressed && styles.cardPressed]}
-                onPress={() => handleOfferPress(coupon)}
-                accessibilityRole="button"
-                accessibilityLabel={`${title}: use code ${coupon.code}`}
-              >
-                <View style={styles.topRow}>
-                  <View style={[styles.tagPill, { backgroundColor: badgeBg }]}>
-                    <Text style={styles.tagText}>{tag}</Text>
-                  </View>
-                  <View style={styles.codePill}>
-                    <Text style={styles.codeText}>{coupon.code}</Text>
-                  </View>
-                </View>
-
-                <Text style={styles.offerTitle}>{title}</Text>
-                <Text style={styles.offerDesc}>{description}</Text>
-
-                <View style={styles.bottomLinkRow}>
-                  <Text style={styles.tapToApply}>Tap to explore</Text>
-                  <Ionicons name="arrow-forward" size={12} color={Colors.primary} />
-                </View>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      )}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.list}
+        snapToInterval={cardWidth + 12} decelerationRate="fast">
+        {offers.map(coupon => <Ticket key={coupon.couponId || coupon.code} coupon={coupon} width={cardWidth} />)}
+      </ScrollView>
     </View>
   );
 }
 
+const BLUE = '#075EE7';
+const font = Typography.fontFamily;
 const styles = StyleSheet.create({
-  container: {
-    marginTop: 8,
-    marginBottom: 20,
-  },
-  headerRow: {
-    paddingHorizontal: 16,
-    marginBottom: 12,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  sectionTitle: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 18,
-    color: Colors.textPrimary,
-  },
-  loadingContainer: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  loadingText: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 13,
-    color: Colors.textSecondary,
-  },
-  scrollContent: {
-    paddingHorizontal: 16,
-    gap: 12,
-  },
-  offerCard: {
-    width: 220,
-    backgroundColor: Colors.surface,
-    borderRadius: BorderRadius.lg,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    padding: Spacing.md,
-    ...Shadows.sm,
-  },
-  cardPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.98 }],
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  tagPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  tagText: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 10,
-    color: Colors.primary,
-  },
-  codePill: {
-    borderStyle: 'dashed',
-    borderWidth: 1,
-    borderColor: Colors.border,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  codeText: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 10,
-    color: Colors.textSecondary,
-    letterSpacing: 0.5,
-  },
-  offerTitle: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 15,
-    color: Colors.textPrimary,
-    marginBottom: 4,
-  },
-  offerDesc: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 12,
-    color: Colors.textSecondary,
-    lineHeight: 16,
-    marginBottom: 10,
-  },
-  bottomLinkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  tapToApply: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 11,
-    color: Colors.primary,
-  },
+  section: { marginTop: 12 },
+  heading: { paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 15 },
+  label: { fontFamily: font.extraBold, fontSize: 19, letterSpacing: -0.35, color: '#0B1635', flex: 1 },
+  list: { paddingHorizontal: 16, gap: 12, paddingBottom: 4 },
+  ticket: { backgroundColor: '#EBF7FF', borderRadius: 11, borderWidth: 1, borderColor: '#84C4FA', overflow: 'hidden' },
+  fill: { flex: 1, paddingHorizontal: 14, paddingTop: 9, paddingBottom: 10, minHeight: 100 },
+  compact: { paddingHorizontal: 10, minHeight: 90, paddingVertical: 7 },
+  title: { fontFamily: font.extraBold, color: '#091638', fontSize: 19, letterSpacing: -0.4 },
+  subtitle: { marginTop: 4, fontFamily: font.regular, color: '#535965', fontSize: 13 },
+  grow: { flex: 1, minHeight: 9 },
+  code: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', maxWidth: '100%',
+    backgroundColor: '#D5EBFF', borderRadius: 8, minHeight: 28, paddingHorizontal: 10, paddingVertical: 4 },
+  compactCode: { paddingHorizontal: 6, gap: 5 },
+  codeText: { fontFamily: font.extraBold, fontSize: 13, flexShrink: 1, color: BLUE },
+  success: { backgroundColor: '#D7F6E9' },
+  successText: { color: '#087C44' },
+  notch: { position: 'absolute', top: '50%', borderRadius: 9, width: 16, height: 16, marginTop: -8,
+    backgroundColor: '#FAFBFD', borderWidth: 1, borderColor: '#84C4FA' },
+  left: { left: -9 },
+  right: { right: -9 },
 });

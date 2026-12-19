@@ -1,101 +1,54 @@
 import React, { useState } from 'react';
-import {
-  View,
-  StyleSheet,
-  Pressable,
-  ScrollView,
-  useWindowDimensions,
-  Platform,
-  NativeSyntheticEvent,
-  NativeScrollEvent,
-} from 'react-native';
+import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
-import { HomeColors } from './types';
-import { Banner } from '../../api/client';
-import { LayoutConstants } from '../../constants/layout';
+import { useReducedMotion } from 'react-native-reanimated';
+import type { Banner } from '../../api/client';
+import { Tap } from '../common/Tap';
 
-interface PromoBannerProps {
+interface Props {
   banners?: Banner[];
-  onPress?: (targetId: string, title: string) => void;
+  onPress: (banner: Banner) => void;
 }
 
-// Banner image aspect ratio from native asset (434 x 189)
-const BANNER_ASPECT_RATIO = 434 / 189;
+export function PromoBanner({ banners, onPress }: Props) {
+  const { width } = useWindowDimensions();
+  const [failed, setFailed] = useState<string[]>([]);
+  const slides = Array.isArray(banners) ? banners.filter(b =>
+    b?.isActive !== false && !!b?.imageUrl && !failed.includes(b.imageUrl)) : [];
+  if (!slides.length) return null;
 
-export function PromoBanner({ banners = [], onPress }: PromoBannerProps) {
-  const { width: screenWidth } = useWindowDimensions();
-  const [activeDot, setActiveDot] = useState(0);
+  return <Carousel key={width + slides.map(b => b.imageUrl).join('|')} width={width} slides={slides} onPress={onPress}
+    onError={uri => setFailed(prev => [...prev, uri])} />;
+}
 
-  if (!banners || banners.length === 0) {
-    return null;
-  }
-
-  const bannerList = banners.filter((b) => b.isActive !== false);
-  if (bannerList.length === 0) {
-    return null;
-  }
-
-  const bannerWidth = screenWidth - LayoutConstants.HORIZONTAL_PADDING * 2;
-  const bannerHeight = Math.round(bannerWidth / BANNER_ASPECT_RATIO);
-
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offsetX = event.nativeEvent.contentOffset.x;
-    const index = Math.round(offsetX / screenWidth);
-    if (index >= 0 && index < bannerList.length && index !== activeDot) {
-      setActiveDot(index);
-    }
-  };
-
+function Carousel({
+  width, slides, onPress, onError,
+}: { width: number; slides: Banner[]; onPress: Props['onPress']; onError: (uri: string) => void }) {
+  const reduced = useReducedMotion();
+  const [index, setIndex] = useState(0);
+  const cardWidth = Math.min(width - 32, 630);
   return (
-    <View style={styles.container}>
-      <ScrollView
-        horizontal
-        pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        onMomentumScrollEnd={handleScroll}
-        decelerationRate="fast"
-        contentContainerStyle={styles.scrollContainer}
-      >
-        {bannerList.map((banner, idx) => {
-          const imageSource = banner.imageUrl ? { uri: banner.imageUrl } : null;
-          return (
-            <View
-              key={banner.bannerId || `banner-${idx}`}
-              style={[styles.slideWrap, { width: screenWidth }]}
-            >
-              <Pressable
-                style={[
-                  styles.bannerCard,
-                  {
-                    width: bannerWidth,
-                    height: bannerHeight,
-                  },
-                ]}
-                onPress={() => onPress?.(banner.targetId, banner.title)}
-                accessibilityRole="button"
-                accessibilityLabel={banner.title || 'Promotional Banner'}
-              >
-                <Image
-                  source={imageSource}
-                  style={styles.bannerImage}
-                  contentFit="cover"
-                  transition={200}
-                />
-              </Pressable>
-            </View>
-          );
-        })}
+    <View style={styles.wrap}>
+      <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}
+        decelerationRate="fast" scrollEventThrottle={32} onScroll={event => {
+          const page = Math.round(event.nativeEvent.contentOffset.x / width);
+          if (page >= 0 && page < slides.length) setIndex(page);
+        }}>
+        {slides.map(banner => (
+          <View key={banner.bannerId || banner.imageUrl} style={[styles.slide, { width }]}>
+            <Tap scale={0.985} style={[styles.card, { width: cardWidth }]}
+              accessibilityLabel={banner.title} onPress={() => onPress(banner)}>
+              <Image style={styles.image} source={{ uri: banner.imageUrl }} contentFit="cover"
+                contentPosition={{ left: '50%', top: '38%' }} transition={reduced ? 0 : 180} cachePolicy="memory-disk"
+                onError={() => onError(banner.imageUrl)} />
+            </Tap>
+          </View>
+        ))}
       </ScrollView>
-
-      {/* Carousel Indicator Dots */}
-      {bannerList.length > 1 && (
-        <View style={styles.dotsRow}>
-          {bannerList.map((_, idx) => (
-            <View
-              key={idx}
-              style={[styles.dot, activeDot === idx ? styles.dotActive : styles.dotInactive]}
-            />
-          ))}
+      {slides.length > 1 && (
+        <View style={styles.dots}>
+          {slides.map((banner, i) => <View key={banner.bannerId || banner.imageUrl}
+            style={[styles.dot, index === i && styles.selected]} />)}
         </View>
       )}
     </View>
@@ -103,60 +56,12 @@ export function PromoBanner({ banners = [], onPress }: PromoBannerProps) {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    marginTop: 14,
-    width: '100%',
-  },
-  scrollContainer: {
-    alignItems: 'center',
-  },
-  slideWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  bannerCard: {
-    borderRadius: 16,
-    overflow: 'hidden',
-    backgroundColor: HomeColors.white,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 3,
-      },
-      default: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-      },
-    }),
-  },
-  bannerImage: {
-    width: '100%',
-    height: '100%',
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: 10,
-  },
-  dot: {
-    height: 5,
-    borderRadius: 2.5,
-  },
-  dotActive: {
-    width: 20,
-    backgroundColor: HomeColors.activeBlue,
-  },
-  dotInactive: {
-    width: 5,
-    backgroundColor: HomeColors.inactiveDot,
-  },
+  wrap: { marginTop: -30 },
+  slide: { alignItems: 'center', paddingBottom: 10 },
+  card: { aspectRatio: 2.14, borderRadius: 19, borderWidth: 1.5, borderColor: 'white', backgroundColor: '#EAF1FC',
+    elevation: 4, shadowColor: '#142442', shadowRadius: 6, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.14 },
+  image: { width: '100%', height: '100%', borderRadius: 17.5 },
+  dots: { flexDirection: 'row', justifyContent: 'center', gap: 5, alignItems: 'center', height: 7 },
+  dot: { height: 6, width: 6, borderRadius: 4, backgroundColor: '#CFD2D7' },
+  selected: { width: 21, backgroundColor: '#075EE7' },
 });

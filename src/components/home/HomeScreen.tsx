@@ -1,207 +1,110 @@
-import React, { useState, useCallback, useMemo } from 'react';
-import {
-  View,
-  ScrollView,
-  StyleSheet,
-  RefreshControl,
-} from 'react-native';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { View, ScrollView, StyleSheet, RefreshControl } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HomeHeroSection } from './HomeHeroSection';
+import { HomeOffersSection } from './HomeOffersSection';
 import { ExploreServicesGrid } from './ExploreServicesGrid';
 import { HomeRecentBookings } from './HomeRecentBookings';
+import { PromoBanner } from './PromoBanner';
 import { CartSummaryBar } from '../common/CartSummaryBar';
 import { useServices } from '../../hooks/useServices';
+import { useBanners } from '../../hooks/useBanners';
 import { useMyBookings } from '../../hooks/useMyBookings';
 import { useCart } from '../../context/CartContext';
 import { useUserLocation } from '../../hooks/useUserLocation';
 import { queryClient } from '../../query/queryClient';
 import { queryKeys } from '../../query/queryKeys';
-import { getScrollBottomPadding } from '../../constants/layout';
-import { BookableService } from '../../api/client';
+import { bannerService, previewServices } from './homeCatalog';
+import type { BookableService } from '../../api/client';
 
-const PRIMARY_BLUE = '#155EEF';
+const BLUE = '#075EE7';
 
 export function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const reduced = useReducedMotion();
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const position = useRef({ y: 0, height: 0, gridEnd: 0 });
   const { cart } = useCart();
-  const userLoc = useUserLocation();
-  const activePincode = (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '');
+  const { address, checkAddressServiceability } = useUserLocation();
+  const activePincode = (cart.selectedAddress?.pincode || address?.pincode || '').replace(/\D/g, '');
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const { data: services = [], isLoading, isError, refetch } = useServices(activePincode);
+  const { data: banners, dataUpdatedAt: bannerVersion } = useBanners();
+  const { data: bookings = [], isEnabled: bookingsEnabled, refetch: refetchBookings } = useMyBookings();
 
-  const {
-    data: services = [],
-    isLoading: isServicesLoading,
-    isError: isServicesError,
-    refetch: refetchServices,
-  } = useServices(activePincode);
-
-  const { data: bookings = [] } = useMyBookings();
-
-  const effectiveFeatured = useMemo(() => {
-    return services.filter((s) => s.isFeatured);
+  const preview = useMemo(() => {
+    const featured = services.filter((s) => s.isFeatured);
+    return previewServices(services, featured, 3);
   }, [services]);
+  const activeCount = bookings.filter(b =>
+    ['SEARCHING', 'ACCEPTED', 'ON_THE_WAY', 'ARRIVED', 'IN_PROGRESS'].includes(b.status)
+  ).length;
 
-  const ongoingBookingsCount = useMemo(() => {
-    return bookings.filter(
-      (b) =>
-        b.status === 'SEARCHING' ||
-        b.status === 'ACCEPTED' ||
-        b.status === 'ON_THE_WAY' ||
-        b.status === 'ARRIVED' ||
-        b.status === 'IN_PROGRESS'
-    ).length;
-  }, [bookings]);
-
-  const { checkAddressServiceability } = userLoc;
-  const locationPin = userLoc.address?.pincode;
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const refreshes = [
-        ['services'], queryKeys.categories(), ['myBookings'], queryKeys.banners(), queryKeys.coupons(),
-      ].map(queryKey => queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }));
-      if (locationPin) refreshes.push(checkAddressServiceability(locationPin).then(() => undefined));
+      const queries = [queryKeys.services(activePincode.length === 6 ? activePincode : undefined),
+        queryKeys.banners(), queryKeys.coupons()];
+      const refreshes = queries.map(queryKey => queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }));
+      if (bookingsEnabled) refreshes.push(refetchBookings().then(() => undefined));
+      if (activePincode.length === 6) refreshes.push(checkAddressServiceability(activePincode).then(() => undefined));
       await Promise.all(refreshes);
     } finally {
       setRefreshing(false);
     }
-  }, [locationPin, checkAddressServiceability]);
+  }, [activePincode, checkAddressServiceability, bookingsEnabled, refetchBookings]);
 
-  const handleLocationPress = () => {
-    router.push({ pathname: '/location/select', params: { mode: 'map' } });
-  };
-
-  const handleNotificationPress = () => {
-    router.push('/(tabs)/notifications');
-  };
-
-  const handleInstantBookPress = () => {
-    if (cart.selectedService?.serviceId) {
-      router.push({
-        pathname: '/booking/date-time',
-        params: {
-          bookingType: 'INSTANT',
-          serviceId: cart.selectedService.serviceId,
-        },
-      });
-    } else {
-      router.push({
-        pathname: '/(tabs)/categories',
-        params: { bookingType: 'INSTANT' },
-      });
-    }
-  };
-
-  const handleSchedulePress = () => {
-    if (cart.selectedService?.serviceId) {
-      router.push({
-        pathname: '/booking/date-time',
-        params: {
-          bookingType: 'SCHEDULED',
-          serviceId: cart.selectedService.serviceId,
-        },
-      });
-    } else {
-      router.push({
-        pathname: '/(tabs)/categories',
-        params: { bookingType: 'SCHEDULED' },
-      });
-    }
-  };
-
-  const handleSelectService = (service: BookableService) => {
-    router.push({
-      pathname: '/service/[id]',
-      params: {
-        id: service.serviceId,
-        name: service.name,
-        image: service.imageUrl || undefined,
-      },
-    });
-  };
-
-  const handleViewAllPress = () => {
-    router.push('/(tabs)/categories');
-  };
-
-  const bottomScrollPadding = getScrollBottomPadding(insets.bottom);
+  const openService = (service: BookableService) => router.push({
+    pathname: '/service/[id]',
+    params: { id: service.serviceId, name: service.name, image: service.imageUrl || undefined },
+  });
+  const viewAll = () => router.push('/(tabs)/categories');
+  const chooseAddress = () => router.push({ pathname: '/location/select', params: { mode: 'map' } });
 
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
-      <View
-        style={[
-          styles.statusBarShield,
-          { height: insets.top, backgroundColor: PRIMARY_BLUE },
-        ]}
-      />
-
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: bottomScrollPadding + (cart.items.length > 0 ? 78 : 0) },
-        ]}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={PRIMARY_BLUE}
-            colors={[PRIMARY_BLUE]}
-          />
-        }
-      >
-        <HomeHeroSection
-          onLocationPress={handleLocationPress}
-          onNotificationPress={handleNotificationPress}
-          onInstantBookPress={handleInstantBookPress}
-          onSchedulePress={handleSchedulePress}
-          unreadCount={ongoingBookingsCount}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-        />
-
+      <View style={{ height: insets.top, backgroundColor: BLUE }} />
+      <ScrollView ref={scroll} style={{ flex: 1 }} showsVerticalScrollIndicator={false}
+        scrollEventThrottle={32}
+        onScroll={event => { position.current.y = event.nativeEvent.contentOffset.y; }}
+        onLayout={event => {
+          const height = event.nativeEvent.layout.height;
+          const pos = position.current;
+          // Keep a tapped plus in view when the cart first takes up space on a short phone.
+          const remaining = pos.gridEnd - pos.y;
+          if (cart.items.length && remaining <= pos.height + 24 && remaining > height && height < pos.height) {
+            scroll.current?.scrollTo({ y: pos.gridEnd - height + 10, animated: !reduced });
+          }
+          pos.height = height;
+        }}
+        contentContainerStyle={{ paddingBottom: cart.items.length ? 12 : 22 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={BLUE} colors={[BLUE]} />}>
+        <HomeHeroSection onLocationPress={chooseAddress} onNotificationPress={() => router.push('/(tabs)/notifications')}
+          unreadCount={activeCount} />
+        <PromoBanner key={bannerVersion} banners={banners} onPress={banner => {
+          const target = bannerService(banner, services);
+          if (target) openService(target);
+          else viewAll();
+        }} />
+        <HomeOffersSection />
+        <View onLayout={event => {
+          const { y, height } = event.nativeEvent.layout;
+          position.current.gridEnd = y + height;
+        }}>
+          <ExploreServicesGrid services={preview} isLoading={isLoading} isError={isError} onRetry={refetch}
+            onSelectService={openService} onViewAllPress={viewAll} onChooseAddress={chooseAddress} />
+        </View>
         <HomeRecentBookings />
-
-        <ExploreServicesGrid
-          services={services}
-          featuredServices={effectiveFeatured}
-          searchQuery={searchQuery}
-          isLoading={isServicesLoading}
-          isError={isServicesError}
-          onRetry={refetchServices}
-          onSelectService={handleSelectService}
-          onViewAllPress={handleViewAllPress}
-          onClearSearch={() => setSearchQuery('')}
-        />
       </ScrollView>
-
       <CartSummaryBar bottomOffset={12} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  statusBarShield: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 100,
-  },
-  scroll: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingBottom: 24,
-  },
+  container: { flex: 1, backgroundColor: '#FAFBFD' },
 });
