@@ -59,12 +59,13 @@ export function HomeScreen() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['services'] }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.categories() }),
-      queryClient.invalidateQueries({ queryKey: ['myBookings'] }),
-    ]);
-    setRefreshing(false);
+    try {
+      await Promise.all([
+        ['services'], queryKeys.categories(), ['myBookings'], queryKeys.banners(), queryKeys.coupons(),
+      ].map(queryKey => queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false })));
+    } finally {
+      setRefreshing(false);
+    }
   }, []);
 
   const handleLocationPress = () => {

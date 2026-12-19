@@ -4,7 +4,7 @@
  * - No auth required (public endpoint).
  * - staleTime: 5 minutes — banners may update more frequently than categories.
  * - gcTime: 30 minutes.
- * - retry: 1 — a single retry is sufficient for banners (non-critical).
+ * - Retry on refresh or reconnect instead of repeating a failed startup request.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -17,7 +17,7 @@ export function useBanners() {
     queryFn: () => catalogApi.getBanners(),
     staleTime: 5 * 60 * 1000,   // 5 minutes
     gcTime: 30 * 60 * 1000,      // 30 minutes
-    retry: 1,
+    retry: false,
     refetchOnWindowFocus: true,
     placeholderData: [],
   });

@@ -103,7 +103,7 @@ export function useServices(pincode?: string, enabled = true) {
     },
     staleTime: 3 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
-    retry: 2,
+    retry: false,
     refetchOnWindowFocus: true,
   });
 }
@@ -117,7 +117,7 @@ export function useFeaturedServices() {
     },
     staleTime: 3 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
-    retry: 2,
+    retry: false,
     refetchOnWindowFocus: true,
   });
 }

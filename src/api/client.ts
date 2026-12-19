@@ -13,9 +13,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CUSTOMER_AUTH_ENABLED } from '../config/features';
 import { getGuestAccess, listGuestAccess, saveGuestAccess } from '../services/guestAccess';
 import { bookingIdFromPath } from '../services/guestAccessRules';
+import { fetchWithTimeout, gatewayUrls, RequestTimeout } from './requestTransport';
 
-export const BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL || 'https://52-65-234-74.sslip.io/api/v1';
+const gateway = gatewayUrls(
+  process.env.EXPO_PUBLIC_API_URL,
+  process.env.EXPO_PUBLIC_DISPATCH_API_URL,
+  process.env.EXPO_PUBLIC_TRACKING_API_URL,
+  process.env.EXPO_PUBLIC_TRACKING_WS_URL,
+);
+export const BASE_URL = gateway.base;
 
 // ─── Storage Keys ────────────────────────────────────────────────────────────
 export const STORAGE_KEYS = {
@@ -443,7 +449,7 @@ export interface Booking {
   confirmedQuoteAmount?: number;
 }
 
-export const API_URL = process.env.EXPO_PUBLIC_API_URL || BASE_URL;
+export const API_URL = BASE_URL;
 
 // ─── HTTP Client & Errors ───────────────────────────────────────────────────
 export class ApiError extends Error {
@@ -547,28 +553,6 @@ export async function getAuthHeaders(
   return headers;
 }
 
-async function fetchWithTimeout(
-  url: string,
-  options: RequestInit,
-  timeoutMs = 20000,
-): Promise<Response> {
-  const controller = new AbortController();
-  const sourceSignal = options.signal;
-  const abortFromSource = () => controller.abort();
-  if (sourceSignal?.aborted) {
-    controller.abort();
-  } else if (sourceSignal) {
-    sourceSignal.addEventListener('abort', abortFromSource, { once: true });
-  }
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timeout);
-    sourceSignal?.removeEventListener('abort', abortFromSource);
-  }
-}
-
 /**
  * Creates a booking. Without customer sign-in the server answers with the booking and a credential for it, which is
  * stored before the booking is handed back so tracking works immediately.
@@ -665,16 +649,9 @@ async function request<T>(
     if (err instanceof ApiError) {
       throw err;
     }
-    const isCancelledOrTimeout =
-      err?.name === 'AbortError' ||
-      (typeof err?.message === 'string' &&
-        (err.message.toLowerCase().includes('cancel') ||
-          err.message.toLowerCase().includes('aborted') ||
-          err.message.toLowerCase().includes('timeout')));
-
-    if (isCancelledOrTimeout) {
+    if (err instanceof RequestTimeout || err?.name === 'TimeoutError') {
       if (!isSilent) {
-        console.warn(`[API Timeout] Request timed out or was cancelled for ${endpoint}`);
+        console.warn(`[API Timeout] ${endpoint.split('?')[0]} after ${timeoutMs} ms`);
       }
       if (endpoint.startsWith('/bookings')) {
         throw new ApiError(
@@ -683,6 +660,9 @@ async function request<T>(
         );
       }
       throw new ApiError(408, `Request timed out for ${endpoint}`);
+    }
+    if (options.signal?.aborted || err?.name === 'AbortError') {
+      throw err;
     }
     if (!isSilent) {
       console.warn(`[API Network Error] ${endpoint}:`, err?.message || err);
@@ -700,7 +680,7 @@ export async function apiRequest<T>(
   token?: string,
   options: RequestInit = {}
 ): Promise<T> {
-  let baseUrl = process.env.EXPO_PUBLIC_API_URL || BASE_URL;
+  let baseUrl = BASE_URL;
   if (!baseUrl) {
     throw new Error('EXPO_PUBLIC_API_URL is not configured');
   }
@@ -1638,8 +1618,7 @@ export const bookingApi = {
 };
 
 // ─── Dispatch Microservice ────────────────────────────────────────────────────
-export const DISPATCH_BASE_URL =
-  process.env.EXPO_PUBLIC_DISPATCH_API_URL || 'https://52-65-234-74.sslip.io/api/v1';
+export const DISPATCH_BASE_URL = gateway.dispatch;
 
 export interface DispatchTriggerResponse {
   bookingId: string;
@@ -1685,10 +1664,8 @@ export interface TrackingSnapshot {
   pinLockedUntil?: string | null;
   serverTime: string;
 }
-export const TRACKING_BASE_URL =
-  process.env.EXPO_PUBLIC_TRACKING_API_URL || 'https://52-65-234-74.sslip.io/api/v1';
-export const TRACKING_WS_URL =
-  process.env.EXPO_PUBLIC_TRACKING_WS_URL || 'wss://52-65-234-74.sslip.io/ws';
+export const TRACKING_BASE_URL = gateway.tracking;
+export const TRACKING_WS_URL = gateway.socket;
 
 export interface TrackingLocationResponse {
   bookingId?: string;
@@ -2395,4 +2372,3 @@ export const cartApi = {
     );
   },
 };
-
