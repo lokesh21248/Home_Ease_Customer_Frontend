@@ -49,7 +49,7 @@ export function HomeHeroSection({
 
   const handleLocation = () => {
     if (onLocationPress) onLocationPress();
-    else router.push('/location/select');
+    else router.push({ pathname: '/location/select', params: { mode: 'map' } });
   };
 
   const handleNotification = () => {

@@ -71,7 +71,7 @@ export function HomeScreen() {
   }, [locationPin, checkAddressServiceability]);
 
   const handleLocationPress = () => {
-    router.push('/location/select');
+    router.push({ pathname: '/location/select', params: { mode: 'map' } });
   };
 
   const handleNotificationPress = () => {
