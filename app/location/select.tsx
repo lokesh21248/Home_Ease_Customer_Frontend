@@ -23,7 +23,8 @@ import {
   Platform,
 } from 'react-native';
 import type { TextInputInstance } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
+import HomeLocationMap from '../../src/components/location/HomeLocationMap';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -60,6 +61,11 @@ import { useCart } from '../../src/context/CartContext';
 import { getHeaderTopPadding } from '../../src/constants/layout';
 
 export default function LocationSelectScreen() {
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
+  return mode === 'map' && Platform.OS !== 'web' ? <HomeLocationMap /> : <ManualLocationScreen />;
+}
+
+function ManualLocationScreen() {
   const insets = useSafeAreaInsets();
   const { address, refreshLocation, selectLocation } = useUserLocation();
   const { setAddress: setCartAddress } = useCart();

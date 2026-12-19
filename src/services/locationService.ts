@@ -622,7 +622,7 @@ async function googleSearchLocations(query: string): Promise<UserLocationData[]>
  * 3. Backend Proxy API /api/v1/geo/reverse
  * 4. Native expo-location reverse geocoder
  */
-export async function reverseGeocodeLocation(coords: UserCoordinates): Promise<FormattedAddress> {
+export async function reverseGeocodeLocation(coords: UserCoordinates, options?: { precise?: boolean }): Promise<FormattedAddress> {
   if (!isValidCoordinate(coords.latitude, coords.longitude)) {
     return {
       formattedAddress: 'Selected location',
@@ -637,7 +637,8 @@ export async function reverseGeocodeLocation(coords: UserCoordinates): Promise<F
   }
 
   // 1. Check in-memory / storage cache
-  const cached = await findInCache(coords.latitude, coords.longitude);
+  // A pin can cross a street or PIN boundary within the normal 50 m GPS cache radius.
+  const cached = options?.precise ? null : await findInCache(coords.latitude, coords.longitude);
   if (cached) {
     return cached;
   }

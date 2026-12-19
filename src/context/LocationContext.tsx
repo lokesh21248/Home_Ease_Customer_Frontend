@@ -43,6 +43,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState<boolean>(false);
   const [permissionDenied, setPermissionDenied] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const manualSelection = useRef(false);
   const checkVersion = useRef(0);
   const [serviceability, setServiceability] = useState<ServiceabilityCheckResponse | null>(null);
   const [checkingServiceability, setCheckingServiceability] = useState<boolean>(false);
@@ -186,6 +187,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
    */
   const selectLocation = useCallback(
     async (locationData: UserLocationData): Promise<void> => {
+      manualSelection.current = true;
       setLocation(locationData.coordinates);
       setAddress(locationData.address);
       setError(null);
@@ -238,7 +240,8 @@ export function LocationProvider({ children }: { children: ReactNode }) {
     async function initializeLocation() {
       // 1. Load saved location
       const saved = await getSavedLocation();
-      if (saved && isMounted) {
+      if (!isMounted || manualSelection.current) return;
+      if (saved) {
         setLocation(saved.coordinates);
         setAddress(saved.address);
         if (saved.address?.pincode && /^\d{6}$/.test(saved.address.pincode)) {
@@ -258,7 +261,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
       }
 
       // 3. If user has explicitly selected an address (custom selection), do NOT overwrite it with background GPS
-      if (saved && saved.isCustomSelected) {
+      if (manualSelection.current || saved?.isCustomSelected) {
         return;
       }
 
@@ -269,9 +272,10 @@ export function LocationProvider({ children }: { children: ReactNode }) {
 
       try {
         const coords = await getCurrentLocation();
+        if (manualSelection.current) return;
         if (coords && isMounted) {
           const rev = await reverseGeocodeLocation(coords);
-          if (isMounted) {
+          if (isMounted && !manualSelection.current) {
             setLocation(coords);
             setAddress(rev);
             setPermissionDenied(false);
