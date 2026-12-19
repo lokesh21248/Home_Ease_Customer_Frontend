@@ -1,9 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet, Pressable, Platform } from 'react-native';
+import { View, Text, StyleSheet, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LayoutGrid, Calendar, Heart, User } from 'lucide-react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { Tap } from '../common/Tap';
+import { Typography } from '../../constants/theme';
 import { useLanguage } from '../../i18n';
 
 export type TabKey = 'index' | 'categories' | 'bookings' | 'wishlist' | 'profile';
@@ -101,10 +103,10 @@ export function BottomNavigation({
       <View style={styles.navRow}>
         {NAV_ITEMS.map((item) => {
           const isActive = currentTab === item.key;
-          const color = isActive ? '#155EEF' : '#64748B';
+          const color = isActive ? '#075EE7' : '#555F71';
 
           return (
-            <Pressable
+            <Tap
               key={item.key}
               style={styles.navItem}
               onPress={() => handlePress(item)}
@@ -121,13 +123,13 @@ export function BottomNavigation({
                   styles.label,
                   isActive ? styles.labelActive : styles.labelInactive,
                 ]}
-                numberOfLines={1}
+                adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1}
               >
                 {item.label}
               </Text>
 
-              {isActive && <View style={styles.activeIndicator} />}
-            </Pressable>
+              <View style={[styles.activeIndicator, !isActive && { opacity: 0 }]} />
+            </Tap>
           );
         })}
       </View>
@@ -138,7 +140,7 @@ export function BottomNavigation({
 const styles = StyleSheet.create({
   container: {
     backgroundColor: '#FFFFFF',
-    paddingTop: 8,
+    paddingTop: 5,
     borderTopWidth: 1,
     borderTopColor: '#F1F5F9',
     ...Platform.select({
@@ -163,7 +165,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    height: 54,
+    minHeight: 54,
   },
   navItem: {
     alignItems: 'center',
@@ -178,23 +180,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   label: {
-    fontSize: 11,
+    fontSize: 12,
     marginTop: 3,
     textAlign: 'center',
   },
   labelActive: {
-    fontWeight: '700',
-    color: '#155EEF',
+    fontFamily: Typography.fontFamily.bold,
+    color: '#075EE7',
   },
   labelInactive: {
-    fontWeight: '500',
-    color: '#64748B',
+    fontFamily: Typography.fontFamily.medium,
+    color: '#555F71',
   },
   activeIndicator: {
-    width: 24,
+    width: 28,
     height: 2.5,
     borderRadius: 1.5,
-    backgroundColor: '#155EEF',
+    backgroundColor: '#075EE7',
     marginTop: 2,
   },
 });
