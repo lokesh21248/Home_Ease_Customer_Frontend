@@ -39,27 +39,50 @@ import { isPlaceholderCoordinate, sendBookingAddressToBackend } from '../../src/
 import { isValidCoordinate } from '../../src/services/coordinates';
 import { useAuth } from '../../src/context/AuthContext';
 import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
-import { BookingProgressBar } from '../../src/components/common/BookingProgressBar';
 import { Colors, Typography, Spacing, BorderRadius } from '../../src/constants/theme';
-import { Users, AlertTriangle } from 'lucide-react-native';
+import { Users, AlertTriangle, ArrowLeft, ArrowRight, Banknote, CalendarDays, CheckCircle2,
+  CreditCard, Landmark, MapPin, Pencil, Smartphone, Tag, User, Wallet, Zap } from 'lucide-react-native';
 
-const PAYMENT_METHODS: { id: PaymentMethod; label: string; icon: string }[] = [
-  { id: 'WALLET', label: 'HomeEase Wallet', icon: '💳' },
-  { id: 'UPI', label: 'UPI / GPay / PhonePe', icon: '📱' },
-  { id: 'CARD', label: 'Credit / Debit Card', icon: '💳' },
-  { id: 'NET_BANKING', label: 'Net Banking', icon: '🏦' },
-  { id: 'COD', label: 'Cash on Delivery', icon: '💵' },
+const PAYMENT_METHODS: { id: PaymentMethod; label: string; icon: typeof Wallet }[] = [
+  { id: 'WALLET', label: 'HomeEase Wallet', icon: Wallet },
+  { id: 'UPI', label: 'UPI / GPay / PhonePe', icon: Smartphone },
+  { id: 'CARD', label: 'Credit / Debit Card', icon: CreditCard },
+  { id: 'NET_BANKING', label: 'Net Banking', icon: Landmark },
+  { id: 'COD', label: 'Cash on delivery', icon: Banknote },
 ];
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Sub-service UUIDs are resolved dynamically from catalog / service detail responses.
 
-function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
+function Heading({ title, icon: Icon, children }: {
+  title: string; icon?: typeof User; children?: React.ReactNode;
+}) {
   return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle}>{title}</Text>
+    <View style={styles.heading}>
+      {Icon && <Icon size={21} color={Colors.primary} />}
+      <Text accessibilityRole="header" style={styles.cardTitle}>{title}</Text>
       {children}
     </View>
+  );
+}
+
+function SectionCard({ title, icon, children }: {
+  title: string; icon?: typeof User; children: React.ReactNode;
+}) {
+  return (
+    <View style={styles.card}>
+      <Heading title={title} icon={icon} />
+      {children}
+    </View>
+  );
+}
+
+function EditAction({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <TouchableOpacity accessibilityRole="button" hitSlop={4} style={styles.editAction} onPress={onPress}>
+      <Pencil size={15} color={Colors.primaryDark} />
+      <Text style={styles.editLabel}>{label}</Text>
+    </TouchableOpacity>
   );
 }
 
@@ -76,6 +99,7 @@ export default function SummaryScreen() {
   const insets = useSafeAreaInsets();
   const { isAuthenticated, isLoading: authLoading, user, ensureGuestSession } = useAuth();
   const guest = !isAuthenticated || Boolean(user?.phoneNumber?.startsWith('g:'));
+  const [editingContact, setEditingContact] = useState(true);
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const {
@@ -1073,26 +1097,66 @@ export default function SummaryScreen() {
     }
   };
 
+  const address = cart.selectedAddress;
+  const locationLabel = [address?.addressLine || address?.title, address?.city, address?.pincode]
+    .filter((part, index, parts) => part && !parts.slice(0, index).some(prev =>
+      prev?.toLowerCase().includes(part.toLowerCase())))
+    .join(', ');
+  const editAddress = () => router.push('/location/select');
+  const finishContact = () => {
+    if (!guestName.trim() || !/^[6-9][0-9]{9}$/.test(guestPhone)) {
+      Alert.alert('Contact details required', 'Enter your name and 10-digit mobile number.');
+      return;
+    }
+    setEditingContact(false);
+  };
+
   return (
     <View style={styles.container}>
       <StatusBar style="dark" />
       {/* Header with Safe Status Area */}
       <View style={[styles.headerContainer, { paddingTop: insets.top }]}>
         <View style={styles.header}>
-          <Pressable style={styles.backBtn} onPress={() => router.back()}>
-            <Text style={styles.backIcon}>←</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back" style={styles.backBtn} onPress={() => router.back()}>
+            <ArrowLeft color={Colors.textPrimary} size={22} />
           </Pressable>
           <Text style={styles.headerTitle}>Booking Confirmation</Text>
-          <View style={{ width: 40 }} />
+          <View style={{ width: 44 }} />
         </View>
-        <BookingProgressBar currentStep={cart.selectedAddress || isForFriend ? 4 : 3} />
       </View>
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={{ paddingBottom: 110 + Math.max(insets.bottom, 12) }}
+        contentContainerStyle={{ paddingBottom: 22 }}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
       >
+        {cart.bookingType === 'INSTANT' ? (
+          <LinearGradient colors={['#EFF7FF', '#DFEDFF']} style={styles.arrival}>
+            <View style={styles.bolt}><Zap size={23} color={Colors.primary} fill={Colors.primary} /></View>
+            <View style={{ flex: 1, gap: 3 }}>
+              <Text style={styles.arrivalTitle}>Instant booking</Text>
+              <Text style={styles.detail}>
+                {cart.estimatedArrivalMinutes && cart.estimatedArrivalMinutes > 0
+                  ? <>Estimated arrival in <Text style={styles.eta}>~{cart.estimatedArrivalMinutes} min</Text></>
+                  : 'Arrival time pending'}
+              </Text>
+            </View>
+          </LinearGradient>
+        ) : (
+          <SectionCard title="Scheduled appointment" icon={CalendarDays}>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Scheduled Date</Text>
+              <Text style={styles.infoValue}>{cart.selectedDate || '—'}</Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Time Window</Text>
+              <Text style={styles.infoValue}>{cart.selectedSlot?.time || '—'}</Text>
+            </View>
+          </SectionCard>
+        )}
+
         {/* Services */}
         <SectionCard title={cart.items.length > 1 ? `Selected Services (${cart.items.length})` : 'Selected Service'}>
           {cart.items.length > 0 ? (
@@ -1226,33 +1290,6 @@ export default function SummaryScreen() {
           ) : null}
         </SectionCard>
 
-        {/* Appointment Mode */}
-        <SectionCard title={cart.bookingType === 'INSTANT' ? "⚡ Instant Booking" : "📅 Scheduled Appointment"}>
-          {cart.bookingType === 'INSTANT' ? (
-            <>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Dispatch Type</Text>
-                <Text style={[styles.infoValue, { color: '#059669', fontWeight: '700' }]}>⚡ Immediate Dispatch</Text>
-              </View>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Estimated Arrival</Text>
-                <Text style={[styles.infoValue, { color: '#059669', fontWeight: '800' }]}>~{cart.estimatedArrivalMinutes || 18} Minutes</Text>
-              </View>
-            </>
-          ) : (
-            <>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Scheduled Date</Text>
-                <Text style={styles.infoValue}>{cart.selectedDate || '—'}</Text>
-              </View>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Time Window</Text>
-                <Text style={styles.infoValue}>{cart.selectedSlot?.time || '—'}</Text>
-              </View>
-            </>
-          )}
-        </SectionCard>
-
         {/* Friend / Third-Party Booking Card: guests give one contact name, number and address below */}
         {!guest && (
         <View style={styles.friendCard}>
@@ -1345,79 +1382,65 @@ export default function SummaryScreen() {
         </View>
         )}
 
-        {guest && !isForFriend && (
-          <SectionCard title="Contact details">
-            <TextInput style={{ borderWidth: 1, borderColor: Colors.border, padding: 12, borderRadius: 8, marginBottom: 8 }} placeholder="Your name" value={guestName} onChangeText={setGuestName} maxLength={100} />
-            <TextInput style={{ borderWidth: 1, borderColor: Colors.border, padding: 12, borderRadius: 8 }} placeholder="10-digit mobile number" keyboardType="phone-pad" value={guestPhone} onChangeText={v => setGuestPhone(v.replace(/\D/g, '').slice(0, 10))} maxLength={10} />
-          </SectionCard>
-        )}
-
-        {/* Address (Self Booking) */}
         {!isForFriend && (
-          <SectionCard title="📍 Service Location">
-            {cart.selectedAddress ? (
-              <View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <View style={{ flex: 1, marginRight: 12 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                      <Text style={styles.addressTitle}>{cart.selectedAddress.title || 'Home'}</Text>
-                      {cart.selectedAddress.lat ? (
-                        <View style={{ backgroundColor: '#EFF6FF', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4 }}>
-                          <Text style={{ fontFamily: Typography.fontFamily.medium, fontSize: 10, color: Colors.primary }}>
-                            GPS Verified
-                          </Text>
-                        </View>
-                      ) : null}
-                      {cart.selectedAddress.pincode ? (
-                        <View style={{ backgroundColor: addressServiceability?.serviceable ? '#ECFDF5' : '#FEF2F2', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4 }}>
-                          <Text style={{ fontFamily: Typography.fontFamily.bold, fontSize: 10, color: addressServiceability?.serviceable ? '#059669' : '#DC2626' }}>
-                            PIN: {cart.selectedAddress.pincode}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    <Text style={styles.addressLine}>{cart.selectedAddress.addressLine}</Text>
-                    <Text style={styles.addressCity}>{cart.selectedAddress.city}</Text>
-                  </View>
-                  <Pressable
-                    onPress={() => router.push('/location/select')}
-                    accessibilityRole="button"
-                    accessibilityLabel="Change address"
-                    style={{ paddingVertical: 6, paddingHorizontal: 12, backgroundColor: '#EFF6FF', borderRadius: 8 }}
-                  >
-                    <Text style={{ color: Colors.primary, fontFamily: Typography.fontFamily.bold, fontSize: 13 }}>
-                      Change
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {/* Serviceability Banner for Self Address */}
-                {addressServiceability && !addressServiceability.serviceable && !addressServiceability.checking && (
-                  <View style={styles.unserviceableWarningBox}>
-                    <AlertTriangle size={15} color="#DC2626" />
-                    <Text style={styles.unserviceableWarningText}>
-                      {addressServiceability.message || 'Bookings outside supported areas are not permitted.'}
-                    </Text>
+          <View style={styles.card}>
+            {guest && (
+              <>
+                <Heading icon={User} title="Contact details">
+                  <EditAction label={editingContact ? 'Done' : 'Edit'}
+                    onPress={editingContact ? finishContact : () => setEditingContact(true)} />
+                </Heading>
+                {editingContact ? (
+                  <>
+                    <TextInput style={styles.contactInput} placeholder="Your name" accessibilityLabel="Your name"
+                      value={guestName} onChangeText={setGuestName} maxLength={100} autoComplete="name" />
+                    <TextInput style={styles.contactInput} placeholder="10-digit mobile number" accessibilityLabel="Mobile number"
+                      keyboardType="phone-pad" value={guestPhone} maxLength={10}
+                      onChangeText={v => setGuestPhone(v.replace(/\D/g, '').slice(0, 10))} onSubmitEditing={finishContact} />
+                  </>
+                ) : (
+                  <View>
+                    <Text style={styles.detail}>{guestName.trim()}</Text>
+                    <Text style={styles.detail}>+91 ••••••{guestPhone.slice(-4)}</Text>
                   </View>
                 )}
-              </View>
+                <View style={styles.divider} />
+              </>
+            )}
+            <Heading title="Service location" icon={MapPin}>
+              {address && <EditAction label="Change" onPress={editAddress} />}
+            </Heading>
+            {address ? (
+              <>
+                <Text style={styles.detail}>{locationLabel}</Text>
+                {addressServiceability?.checking ? (
+                  <Text style={styles.detail}>Checking availability…</Text>
+                ) : addressServiceability?.serviceable && addressServiceability.pincode === address.pincode ? (
+                  <View style={styles.verified}>
+                    <CheckCircle2 color={Colors.success} size={16} />
+                    <Text style={styles.verifiedText}>Service available</Text>
+                  </View>
+                ) : addressServiceability && !addressServiceability.serviceable ? (
+                  <View style={styles.unserviceableWarningBox}>
+                    <AlertTriangle size={15} color="#DC2626" />
+                    <Text style={styles.unserviceableWarningText}>{addressServiceability.message}</Text>
+                  </View>
+                ) : null}
+              </>
             ) : (
-              <Pressable
-                style={styles.addAddressBtn}
-                onPress={() => router.push('/location/select')}
-              >
-                <Text style={styles.addAddressText}>+ Select or Add Delivery Address</Text>
+              <Pressable accessibilityRole="button" style={styles.addAddressBtn} onPress={editAddress}>
+                <Text style={styles.addAddressText}>+ Select service address</Text>
               </Pressable>
             )}
-          </SectionCard>
+          </View>
         )}
 
         {/* Coupon */}
-        <SectionCard title="🏷️ Promo Code">
+        <SectionCard title="Promo code" icon={Tag}>
           {cart.coupon ? (
             <View style={styles.couponApplied}>
               <View style={styles.couponAppliedLeft}>
-                <Text style={styles.couponAppliedIcon}>🎉</Text>
+                <CheckCircle2 color={Colors.success} size={20} />
                 <View>
                   <Text style={styles.couponAppliedCode}>{cart.coupon.code}</Text>
                   <Text style={styles.couponAppliedSaving}>
@@ -1442,7 +1465,8 @@ export default function SummaryScreen() {
                 onSubmitEditing={handleApplyCoupon}
               />
               <TouchableOpacity
-                style={styles.couponBtn}
+                accessibilityRole="button"
+                style={[styles.couponBtn, !couponCode.trim() && { opacity: 0.72 }]}
                 onPress={handleApplyCoupon}
                 disabled={couponLoading || !couponCode.trim()}
               >
@@ -1460,20 +1484,22 @@ export default function SummaryScreen() {
         </SectionCard>
 
         {/* Payment Method */}
-        <SectionCard title="💳 Payment Method">
+        <SectionCard title="Payment method" icon={Wallet}>
           {PAYMENT_METHODS.filter(method => !guest || method.id === 'COD').map((method) => {
             const isWallet = method.id === 'WALLET';
             const isSelected = cart.paymentMethod === method.id;
             return (
               <Pressable
                 key={method.id}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: isSelected }}
                 style={[
                   styles.paymentOption,
                   isSelected && styles.paymentOptionSelected,
                 ]}
                 onPress={() => setPaymentMethod(method.id)}
               >
-                <Text style={styles.paymentIcon}>{method.icon}</Text>
+                <method.icon color={isSelected ? Colors.primary : Colors.textSecondary} size={21} />
                 <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={[styles.paymentLabel, isSelected && styles.paymentLabelSelected]}>
                     {method.label}
@@ -1499,7 +1525,7 @@ export default function SummaryScreen() {
           {quoteLoading ? (
             <View style={{ paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <ActivityIndicator size="small" color={Colors.primary} />
-              <Text style={{ fontSize: 12.5, color: Colors.textMuted }}>Updating authoritative quote...</Text>
+              <Text style={{ fontSize: 12.5, color: Colors.textMuted }}>Updating price…</Text>
             </View>
           ) : null}
           <BillRow
@@ -1598,7 +1624,7 @@ export default function SummaryScreen() {
       {/* Place booking CTA */}
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
         <View style={styles.footerTotal}>
-          <Text style={styles.footerTotalLabel}>Total Payable</Text>
+          <Text style={styles.footerTotalLabel}>Total payable</Text>
           <Text style={styles.footerTotalValue}>
             ₹{Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')}
           </Text>
@@ -1610,29 +1636,35 @@ export default function SummaryScreen() {
           ]}
           onPress={addressServiceability?.retryable ? () => setCheckAttempt(n => n + 1) : handlePlaceBooking}
           disabled={bookingLoading || !!addressServiceability?.checking}
-          activeOpacity={0.85}
+          accessibilityRole="button"
+          activeOpacity={0.78}
         >
           <LinearGradient
             colors={
               addressServiceability && !addressServiceability.retryable && !addressServiceability.serviceable
                 ? ['#9CA3AF', '#6B7280']
-                : [Colors.primary, Colors.primaryDark]
+                : ['#087CF5', '#1245CE']
             }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0.8 }}
             style={styles.placeBtnGradient}
           >
             {bookingLoading ? (
               <View style={styles.loadingBtnRow}>
                 <ActivityIndicator color="#fff" size="small" />
-                <Text style={[styles.placeBtnText, { marginLeft: 8 }]}>Confirming Booking...</Text>
+                <Text style={[styles.placeBtnText, { marginLeft: 8 }]}>Confirming…</Text>
               </View>
             ) : (
-              <Text style={styles.placeBtnText}>
+              <View style={styles.loadingBtnRow}>
+                <Text style={styles.placeBtnText}>
                 {addressServiceability?.checking ? 'Checking availability…'
                   : addressServiceability?.retryable ? 'Retry availability check'
                   : addressServiceability && !addressServiceability.serviceable
                   ? 'Location Not Serviceable'
                   : 'Place Booking'}
-              </Text>
+                </Text>
+                {addressServiceability?.serviceable && <ArrowRight size={20} color="white" />}
+              </View>
             )}
           </LinearGradient>
         </TouchableOpacity>
@@ -1663,51 +1695,48 @@ const styles = StyleSheet.create({
   placeBtnDisabled: {
     opacity: 0.85,
   },
-  container: { flex: 1, backgroundColor: Colors.background },
-  headerContainer: {
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.border,
-  },
+  container: { flex: 1, backgroundColor: '#F4F7FC' },
+  headerContainer: { backgroundColor: '#FFFFFF' },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: Spacing.base,
-    paddingVertical: Spacing.md,
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 9,
   },
   backBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: Colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 44, height: 44, borderRadius: 22, backgroundColor: '#EBF4FF',
+    alignItems: 'center', justifyContent: 'center',
   },
-  backIcon: { color: Colors.textPrimary, fontSize: 20 },
   headerTitle: {
-    flex: 1,
-    textAlign: 'center',
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: Typography.fontSize.md,
-    color: Colors.textPrimary,
+    flex: 1, textAlign: 'center', fontFamily: Typography.fontFamily.bold,
+    fontSize: 19, color: Colors.textPrimary,
   },
   scroll: { flex: 1 },
+  arrival: {
+    flexDirection: 'row', alignItems: 'center', gap: 13, marginHorizontal: 16,
+    marginTop: 14, padding: 16, borderRadius: 18,
+  },
+  bolt: { backgroundColor: '#CFE5FF', borderRadius: 14, padding: 10 },
+  arrivalTitle: { fontFamily: Typography.fontFamily.bold, fontSize: 18, color: Colors.textPrimary },
+  eta: { fontFamily: Typography.fontFamily.bold, color: Colors.primaryDark },
   card: {
-    margin: Spacing.base,
-    marginBottom: 0,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: BorderRadius.lg,
-    padding: Spacing.base,
-    gap: Spacing.sm,
+    marginHorizontal: 16, marginTop: 14, backgroundColor: Colors.surface, borderWidth: 1,
+    borderColor: Colors.border, borderRadius: 18, padding: 16, gap: 10,
   },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   cardTitle: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: Typography.fontSize.base,
-    color: Colors.textPrimary,
-    marginBottom: 4,
+    flex: 1, fontFamily: Typography.fontFamily.bold, fontSize: 17, color: Colors.textPrimary,
   },
+  editAction: {
+    minHeight: 40, paddingHorizontal: 11, borderRadius: 12, backgroundColor: '#E9F3FF',
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+  },
+  editLabel: { fontFamily: Typography.fontFamily.semiBold, fontSize: 14, color: Colors.primaryDark },
+  contactInput: {
+    minHeight: 48, paddingHorizontal: 12, borderWidth: 1, borderColor: Colors.border,
+    borderRadius: 12, backgroundColor: Colors.surfaceLight, color: Colors.textPrimary,
+    fontSize: 15, fontFamily: Typography.fontFamily.regular,
+  },
+  detail: { fontSize: 15, lineHeight: 22, color: Colors.textSecondary, fontFamily: Typography.fontFamily.regular },
+  verified: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  verifiedText: { color: Colors.success, fontFamily: Typography.fontFamily.semiBold, fontSize: 14 },
   serviceRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1854,21 +1883,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: Colors.textPrimary,
   },
-  addressTitle: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: Typography.fontSize.base,
-    color: Colors.textPrimary,
-  },
-  addressLine: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: Typography.fontSize.sm,
-    color: Colors.textSecondary,
-  },
-  addressCity: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: Typography.fontSize.sm,
-    color: Colors.textMuted,
-  },
   addAddressBtn: {
     alignItems: 'center',
     padding: Spacing.md,
@@ -1890,16 +1904,16 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.md,
-    height: 44,
+    minHeight: 48,
     fontFamily: Typography.fontFamily.semiBold,
     fontSize: Typography.fontSize.base,
     color: Colors.textPrimary,
-    letterSpacing: 2,
+    letterSpacing: 0.2,
   },
-  couponBtn: { borderRadius: BorderRadius.md, overflow: 'hidden' },
+  couponBtn: { minWidth: 78, minHeight: 48, backgroundColor: Colors.primary, justifyContent: 'center', borderRadius: BorderRadius.md, overflow: 'hidden' },
   couponBtnGradient: {
     paddingHorizontal: Spacing.md,
-    height: 44,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: BorderRadius.md,
@@ -1918,7 +1932,6 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
   },
   couponAppliedLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  couponAppliedIcon: { fontSize: 20 },
   couponAppliedCode: {
     fontFamily: Typography.fontFamily.bold,
     fontSize: Typography.fontSize.base,
@@ -1940,6 +1953,7 @@ const styles = StyleSheet.create({
     color: Colors.error,
   },
   paymentOption: {
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -1953,14 +1967,13 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
     backgroundColor: Colors.primaryFade,
   },
-  paymentIcon: { fontSize: 20 },
   paymentLabel: {
     flex: 1,
     fontFamily: Typography.fontFamily.medium,
     fontSize: Typography.fontSize.sm,
     color: Colors.textSecondary,
   },
-  paymentLabelSelected: { color: Colors.textPrimary },
+  paymentLabelSelected: { color: Colors.textPrimary, fontFamily: Typography.fontFamily.semiBold },
   radio: {
     width: 20,
     height: 20,
@@ -2008,6 +2021,8 @@ const styles = StyleSheet.create({
     marginVertical: 4,
   },
   footer: {
+    gap: 12, borderTopLeftRadius: 22, borderTopRightRadius: 22, elevation: 8,
+    shadowColor: '#1A3665', shadowOffset: { width: 0, height: -3 }, shadowOpacity: 0.07, shadowRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -2016,7 +2031,7 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.border,
     padding: Spacing.base,
   },
-  footerTotal: { gap: 2 },
+  footerTotal: { gap: 2, maxWidth: '42%' },
   footerTotalLabel: {
     fontFamily: Typography.fontFamily.regular,
     fontSize: Typography.fontSize.xs,
@@ -2027,19 +2042,22 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSize.xl,
     color: Colors.textPrimary,
   },
-  placeBtn: { borderRadius: BorderRadius.lg, overflow: 'hidden' },
+  placeBtn: { flex: 1, borderRadius: 16, overflow: 'hidden' },
   placeBtnGradient: {
-    paddingHorizontal: Spacing.xl,
-    height: 54,
+    paddingHorizontal: 10,
+    minHeight: 56,
+    paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   placeBtnText: {
+    textAlign: 'center', flexShrink: 1,
     fontFamily: Typography.fontFamily.bold,
     fontSize: Typography.fontSize.base,
     color: '#fff',
   },
   loadingBtnRow: {
+    gap: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

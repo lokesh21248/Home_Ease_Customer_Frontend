@@ -35,7 +35,6 @@ test('Booking checkout and API client accept Services-Only payloads without requ
   const summary = readRel('app/booking/summary.tsx');
   assert.equal(summary.includes('let userLat = 17.4485'), false, 'Should not hardcode Hitech City lat');
   assert.equal(summary.includes('.quoteService('), true);
-  assert.equal(summary.includes('BookingProgressBar'), true);
 
   const dt = readRel('app/booking/date-time.tsx');
   assert.equal(dt.includes('17.4485'), false, 'date-time should not hardcode Hitech City coords');
@@ -141,4 +140,12 @@ test('Customer checkout prevents button lock, aligns pre-tax quote copy, and syn
 
   const appConfig = readRel('app.config.ts');
   assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(appConfig), false, 'app.config.ts must not contain hardcoded Google Maps API keys');
+});
+
+test('Confirmation keeps the live estimate, editable contact and price without the step tracker', () => {
+  const summary = readRel('app/booking/summary.tsx');
+  assert.doesNotMatch(summary, /BookingProgressBar/);
+  assert.match(summary, /~\{cart\.estimatedArrivalMinutes\} min/);
+  assert.match(summary, /guestPhone\.slice\(-4\)/);
+  assert.match(summary, /serverQuote\?\.totalPayable \?\? cart\.total/);
 });
