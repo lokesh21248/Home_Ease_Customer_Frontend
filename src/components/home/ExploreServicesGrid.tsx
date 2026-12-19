@@ -36,7 +36,7 @@ function formatPriceLabel(
   t: (k: string) => string
 ): string {
   const num = Number(price ?? 0);
-  if (!Number.isFinite(num) || num <= 0) return t('verifiedProfessionals').split('•')[0].trim();
+  if (!Number.isFinite(num) || num <= 0) return '';
   const formatted = `₹${Math.round(num)}`;
   if (pricingType === 'HOURLY') return `${formatted} ${t('perHour')}`;
   if (pricingType === 'STARTING_FROM') return `${t('startingFrom')} ${formatted}`;
@@ -58,7 +58,7 @@ function ServiceGridCard({
 }) {
   const { t } = useLanguage();
   const displayPrice = Number(service.basePrice ?? service.startingPrice ?? 0);
-  const durationMins = Number(service.estimatedMinutes ?? 60);
+  const durationMins = Number(service.estimatedMinutes);
   const priceText = formatPriceLabel(displayPrice, service.pricingType, t);
 
   return (
@@ -105,12 +105,12 @@ function ServiceGridCard({
         ) : null}
 
         <View style={styles.metaRow}>
-          <View style={styles.durationPill}>
+          {durationMins > 0 ? <View style={styles.durationPill}>
             <Ionicons name="time-outline" size={12} color="#475569" />
             <Text style={styles.durationText}>
               {durationMins} {t('mins')}
             </Text>
-          </View>
+          </View> : null}
           {typeof service.rating === 'number' && service.rating > 0 ? (
             <View style={styles.ratingInline}>
               <Ionicons name="star" size={12} color="#F59E0B" />
@@ -167,6 +167,8 @@ export function ExploreServicesGrid({
   const handleToggleCart = (service: BookableService) => {
     if (isServiceSelected(service.serviceId)) {
       removeServiceFromCart(service.serviceId);
+    } else if (!service.estimatedMinutes || !(Number(service.basePrice) > 0)) {
+      handlePress(service);
     } else {
       addServiceToCart(service);
     }

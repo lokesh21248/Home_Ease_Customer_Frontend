@@ -137,9 +137,11 @@ export default function WishlistScreen() {
                 ) : null}
                 <View style={styles.ratingRow}>
                   <Text style={styles.ratingText}>
-                    {Number(item.basePrice ?? item.startingPrice ?? 0) > 0
-                      ? `₹${Math.round(Number(item.basePrice ?? item.startingPrice ?? 0))} • ~${item.estimatedMinutes || 60} mins`
-                      : `~${item.estimatedMinutes || 60} mins`}
+                    {[
+                      Number(item.basePrice ?? item.startingPrice) > 0
+                        ? `₹${Math.round(Number(item.basePrice ?? item.startingPrice))}` : '',
+                      Number(item.estimatedMinutes) > 0 ? `${item.estimatedMinutes} mins` : '',
+                    ].filter(Boolean).join(' • ')}
                   </Text>
                   {typeof item.rating === 'number' && item.rating > 0 ? (
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 8 }}>

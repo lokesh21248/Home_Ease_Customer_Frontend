@@ -13,6 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CUSTOMER_AUTH_ENABLED } from '../config/features';
 import { getGuestAccess, listGuestAccess, saveGuestAccess } from '../services/guestAccess';
 import { bookingIdFromPath } from '../services/guestAccessRules';
+import { cleanReviews, visibleListing } from './catalogVisibility';
 import { fetchWithTimeout, gatewayUrls, RequestTimeout, sharePendingReads } from './requestTransport';
 
 const gateway = gatewayUrls(
@@ -1003,14 +1004,14 @@ export const catalogApi = {
       ? `/explore-services?categoryId=${encodeURIComponent(categoryId)}`
       : '/explore-services';
     const res = await request(endpoint, {}, false);
-    return Array.isArray(res) ? res : [];
+    return Array.isArray(res) ? res.filter(visibleListing) : [];
   },
 
   getCategories: async (pincode?: string): Promise<BookableService[]> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
     const suffix = cleanPin.length === 6 ? `?pincode=${encodeURIComponent(cleanPin)}` : '';
     const res = await publicRead(`/services${suffix}`);
-    return Array.isArray(res) ? res : [];
+    return Array.isArray(res) ? res.filter(visibleListing).map(cleanReviews) : [];
   },
 
   getSubServices: (serviceId: string): Promise<SubService[]> =>
@@ -1073,6 +1074,11 @@ export interface ServiceQuoteResponse {
 }
 
 // ─── Services-Only Catalog API ────────────────────────────────────────────────
+function requireListed<T extends BookableService | DynamicServiceDetail>(row: T): T {
+  if (!visibleListing(row)) throw new ApiError(404, 'Service unavailable');
+  return cleanReviews(row);
+}
+
 export const servicesApi = {
   getServices: async (pincode?: string): Promise<BookableService[]> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
@@ -1082,19 +1088,19 @@ export const servicesApi = {
         !row.serviceId.trim() || typeof row.name !== 'string' || !row.name.trim())) {
       throw new Error('Invalid service catalog response');
     }
-    return res;
+    return res.filter(visibleListing).map(cleanReviews);
   },
 
   getFeaturedServices: async (): Promise<BookableService[]> => {
     const res = await publicRead('/services/featured');
-    return Array.isArray(res) ? res : [];
+    return Array.isArray(res) ? res.filter(visibleListing).map(cleanReviews) : [];
   },
 
   getServiceBySlug: (slug: string): Promise<BookableService> =>
-    request(`/services/by-slug/${encodeURIComponent(slug)}`, {}, false),
+    request<BookableService>(`/services/by-slug/${encodeURIComponent(slug)}`, {}, false).then(requireListed),
 
   getServiceDetail: (serviceId: string): Promise<DynamicServiceDetail> =>
-    request(`/services/${encodeURIComponent(serviceId)}`, {}, false),
+    request<DynamicServiceDetail>(`/services/${encodeURIComponent(serviceId)}`, {}, false).then(requireListed),
 
   resolveService: (serviceId: string): Promise<ResolvedServiceResponse> =>
     request(`/services/${encodeURIComponent(serviceId)}/resolve`, {}, false),
@@ -2291,7 +2297,7 @@ export const serviceDetailApi = {
    * Fetches complete dynamic service detail (durations, packages, how it works, features)
    */
   getServiceDetail: async (serviceId: string): Promise<DynamicServiceDetail> => {
-    return await request<DynamicServiceDetail>(`/services/${encodeURIComponent(serviceId)}`, {}, false);
+    return servicesApi.getServiceDetail(serviceId);
   },
 
   resolveService: (serviceId: string): Promise<ResolvedServiceResponse> =>
