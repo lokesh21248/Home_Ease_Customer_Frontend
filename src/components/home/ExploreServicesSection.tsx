@@ -98,15 +98,15 @@ export function ExploreServicesSection({
               {/* Lower Details */}
               <View style={styles.detailsContainer}>
                 {/* Rating & Review Count */}
-                <View style={styles.ratingRow}>
+                {Number(item.reviewCount) > 0 && Number(item.rating) > 0 ? <View style={styles.ratingRow}>
                   <Star size={11} color="#F59E0B" fill="#F59E0B" />
                   <Text style={styles.ratingText}>
-                    {item.rating ? Number(item.rating).toFixed(1) : '4.8'}
+                    {Number(item.rating).toFixed(1)}
                   </Text>
                   <Text style={styles.reviewCountText}>
                     ({item.reviewCount || 0})
                   </Text>
-                </View>
+                </View> : null}
 
                 {/* Service Name */}
                 <Text style={styles.nameText} numberOfLines={2}>

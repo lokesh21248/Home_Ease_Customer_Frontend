@@ -121,13 +121,11 @@ export default function ServiceDetailsScreen() {
 
   const intervalDurationOptions = useMemo(() => {
     if (!serviceDetail || durations.length > 0) return [];
-    const minDur = Number(serviceDetail.minDurationMinutes || serviceDetail.estimatedMinutes || 60);
+    const minDur = Number(serviceDetail.minDurationMinutes ?? serviceDetail.defaultDurationMinutes ?? serviceDetail.estimatedMinutes);
     const maxDur = Number(serviceDetail.maxDurationMinutes || minDur);
-    const step = Math.max(
-      15,
-      Number(serviceDetail.durationIntervalMinutes || serviceDetail.additionalIntervalMinutes || 30)
-    );
+    const step = Number(serviceDetail.durationIntervalMinutes ?? serviceDetail.additionalIntervalMinutes);
     if (
+      !(minDur > 0) || !Number.isFinite(step) || step <= 0 ||
       !(maxDur > minDur) ||
       (serviceDetail.pricingType !== 'HOURLY' &&
         serviceDetail.pricingType !== 'BASE_PLUS_ADDITIONAL' &&
@@ -323,14 +321,15 @@ export default function ServiceDetailsScreen() {
       selectedLegacySub?.estimatedMins ??
       quote?.estimatedMinutes ??
       serviceDetail?.minDurationMinutes ??
-      serviceDetail?.estimatedMinutes ??
-      60
+      serviceDetail?.defaultDurationMinutes ??
+      serviceDetail?.estimatedMinutes
   );
   const displayTotalPayable = Number(
     quote?.totalPayable ?? baseUnitPrice * quantity + addonsSum
   );
 
-  const isServiceUnavailable = serviceDetail?.isActive === false || serviceDetail?.status === 'DRAFT' || serviceDetail?.status === 'ARCHIVED';
+  const hasDuration = Number.isFinite(estimatedMinutes) && estimatedMinutes > 0;
+  const isServiceUnavailable = !hasDuration || serviceDetail?.isActive === false || serviceDetail?.status === 'DRAFT' || serviceDetail?.status === 'ARCHIVED';
   const bookingTypes =
     Array.isArray(serviceDetail?.bookingTypes) && serviceDetail.bookingTypes.length > 0
       ? serviceDetail.bookingTypes.map((bt) => String(bt).toUpperCase())
@@ -548,12 +547,12 @@ export default function ServiceDetailsScreen() {
             </Text>
 
             <View style={styles.metaBadges}>
-              <View style={styles.metaPill}>
+              {hasDuration ? <View style={styles.metaPill}>
                 <Ionicons name="time-outline" size={14} color={PRIMARY_BLUE} />
                 <Text style={styles.metaPillText}>
                   {estimatedMinutes} {t('mins')}
                 </Text>
-              </View>
+              </View> : null}
               {typeof serviceDetail?.rating === 'number' && serviceDetail.rating > 0 ? (
                 <View style={styles.metaPill}>
                   <Ionicons name="star" size={14} color="#F59E0B" />

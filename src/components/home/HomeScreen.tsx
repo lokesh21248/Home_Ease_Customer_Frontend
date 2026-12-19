@@ -12,7 +12,7 @@ import { HomeHeroSection } from './HomeHeroSection';
 import { ExploreServicesGrid } from './ExploreServicesGrid';
 import { HomeRecentBookings } from './HomeRecentBookings';
 import { CartSummaryBar } from '../common/CartSummaryBar';
-import { useServices, useFeaturedServices } from '../../hooks/useServices';
+import { useServices } from '../../hooks/useServices';
 import { useMyBookings } from '../../hooks/useMyBookings';
 import { useCart } from '../../context/CartContext';
 import { useUserLocation } from '../../hooks/useUserLocation';
@@ -38,13 +38,11 @@ export function HomeScreen() {
     refetch: refetchServices,
   } = useServices(activePincode);
 
-  const { data: featuredServices = [] } = useFeaturedServices();
   const { data: bookings = [] } = useMyBookings();
 
   const effectiveFeatured = useMemo(() => {
-    if (featuredServices.length > 0) return featuredServices;
     return services.filter((s) => s.isFeatured);
-  }, [featuredServices, services]);
+  }, [services]);
 
   const ongoingBookingsCount = useMemo(() => {
     return bookings.filter(
