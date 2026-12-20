@@ -71,3 +71,17 @@ test('a failed availability check does not block a retry', async () => {
   await assert.rejects(check('500078'), /offline/);
   assert.equal(await check('500078'), true);
 });
+
+test('separate Railway GPS host still defaults socket to Core for booking topics', () => {
+  const urls = gatewayUrls('https://core.example.org/api/v1', undefined, 'https://tracking.example.org/api/v1');
+  assert.equal(urls.tracking, 'https://tracking.example.org/api/v1');
+  assert.equal(urls.socket, 'wss://core.example.org/ws');
+});
+test('booking snapshot and booking route explicitly use Core REST', () => {
+  const client = fs.readFileSync(require.resolve('../src/api/client.ts'), 'utf8');
+  const snapshot = client.slice(client.indexOf('getTrackingSnapshot:'), client.indexOf('getBookingRoute:'));
+  const route = client.slice(client.indexOf('getBookingRoute:'), client.indexOf('updateLocation:', client.indexOf('getBookingRoute:')));
+  assert.match(snapshot, /\$\{BASE_URL\.replace/);
+  assert.doesNotMatch(snapshot, /TRACKING_BASE_URL/);
+  assert.match(route, /\$\{BASE_URL\}\/tracking\//);
+});

@@ -1,6 +1,6 @@
 /**
  * Centralized API layer for HomeEase Customer App.
- * Base URL: https://52-65-234-74.sslip.io/api/v1
+ * Base URL configured via EXPO_PUBLIC_API_URL
  *
  * Handles:
  *  - Auth token injection
@@ -1863,9 +1863,8 @@ export const trackingApi = {
     try {
       const headers = await getAuthHeaders(true, bookingId);
       const res = await fetchWithTimeout(
-        // Core-owned endpoint via the non-v1 alias: today's production nginx sends /api/v1/tracking/{id} to the
-        // tracking service (404) but /api/... to the core; the updated nginx config routes both to the core.
-        `${TRACKING_BASE_URL.replace(/\/api\/v1\/?$/, '/api')}/tracking/${encodeURIComponent(bookingId)}`,
+        // Booking snapshot is Core-owned; preserve the non-v1 compatibility alias for the legacy gateway.
+        `${BASE_URL.replace(/\/api\/v1\/?$/, '/api')}/tracking/${encodeURIComponent(bookingId)}`,
         { headers, signal },
         8000,
       );
@@ -1892,7 +1891,7 @@ export const trackingApi = {
   ): Promise<BookingRouteResponse> => {
     const headers = await getAuthHeaders(true, bookingId);
     const res = await fetchWithTimeout(
-      `${TRACKING_BASE_URL}/tracking/${encodeURIComponent(bookingId)}/route?reason=${reason}`,
+      `${BASE_URL}/tracking/${encodeURIComponent(bookingId)}/route?reason=${reason}`,
       { headers, signal },
       12000,
     );

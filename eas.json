@@ -28,6 +28,17 @@
       "env": {
         "EXPO_PUBLIC_API_URL": "https://52-65-234-74.sslip.io/api/v1"
       }
+    },
+    "railway-staging": {
+      "distribution": "internal",
+      "environment": "preview",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_HOMEEASE_DEPLOYMENT": "railway-staging",
+        "EXPO_PUBLIC_CUSTOMER_AUTH_ENABLED": "true"
+      }
     }
   },
   "submit": {

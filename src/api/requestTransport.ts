@@ -7,7 +7,7 @@ export function gatewayUrls(api?: string, dispatch?: string, tracking?: string, 
     base,
     dispatch: clean(dispatch) || base,
     tracking: trackingBase,
-    socket: socket?.trim() || trackingBase.replace(/^http/i, 'ws').replace(/\/api\/v1$/i, '') + '/ws',
+    socket: socket?.trim() || base.replace(/^http/i, 'ws').replace(/\/api\/v1$/i, '') + '/ws',
   };
 }
 
