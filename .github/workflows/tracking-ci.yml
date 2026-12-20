@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - railway-migration-20261220
 permissions:
   contents: read
 jobs:
