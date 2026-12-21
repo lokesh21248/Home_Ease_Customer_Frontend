@@ -2,9 +2,9 @@ import React, { useCallback, useState } from 'react';
 import {
   NativeScrollEvent,
   NativeSyntheticEvent,
-  Pressable,
   ScrollView,
   StyleSheet,
+  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -43,11 +43,11 @@ export function PromoBanner({ banners = [], onPress }: PromoBannerProps) {
     [screenWidth, bannerList.length]
   );
 
-  if (bannerList.length === 0) {
+  if (bannerList.length === 0 || screenWidth <= 0) {
     return null;
   }
 
-  const bannerWidth = Math.max(200, screenWidth - HORIZONTAL_PADDING * 2);
+  const bannerWidth = Math.max(200, Math.floor(screenWidth - HORIZONTAL_PADDING * 2));
   const bannerHeight = Math.round(bannerWidth / BANNER_ASPECT_RATIO);
 
   return (
@@ -61,21 +61,22 @@ export function PromoBanner({ banners = [], onPress }: PromoBannerProps) {
         onMomentumScrollEnd={updateActiveSlide}
         scrollEventThrottle={16}
         decelerationRate="fast"
+        style={{ width: screenWidth, height: bannerHeight }}
         contentContainerStyle={styles.scrollContainer}
       >
         {bannerList.map((banner, idx) => (
           <View
             key={banner.bannerId || `banner-${idx}`}
-            style={[styles.slideWrap, { width: screenWidth }]}
+            style={[styles.slideWrap, { width: screenWidth, height: bannerHeight }]}
           >
-            <Pressable
-              style={({ pressed }) => [
+            <TouchableOpacity
+              activeOpacity={0.92}
+              style={[
                 styles.bannerCard,
                 {
                   width: bannerWidth,
                   height: bannerHeight,
                 },
-                pressed && styles.bannerPressed,
               ]}
               onPress={() => onPress?.(banner.targetId, banner.title)}
               accessibilityRole="button"
@@ -83,11 +84,11 @@ export function PromoBanner({ banners = [], onPress }: PromoBannerProps) {
             >
               <Image
                 source={{ uri: banner.imageUrl }}
-                style={styles.bannerImage}
+                style={{ width: bannerWidth, height: bannerHeight }}
                 contentFit="cover"
                 transition={180}
               />
-            </Pressable>
+            </TouchableOpacity>
           </View>
         ))}
       </ScrollView>
@@ -128,13 +129,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E6ECF5',
-  },
-  bannerPressed: {
-    opacity: 0.94,
-  },
-  bannerImage: {
-    width: '100%',
-    height: '100%',
   },
   dotsRow: {
     flexDirection: 'row',

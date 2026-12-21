@@ -36,6 +36,10 @@ export default ({ config }: ConfigContext) => {
         googleMapsApiKey: googleMapsApiKey,
       },
     },
+    extra: {
+      ...config.extra,
+      googleMapsApiKey,
+    },
     plugins: [...plugins, 'expo-status-bar', mapsPlugin],
   };
 };

@@ -10,6 +10,11 @@ import { Platform, Linking, Alert } from 'react-native';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { userApi, BookingAddressRequest, geoApi } from '../api/client';
+import {
+  getGoogleMapsApiKey,
+  hasGoogleMapsAuthFailed,
+  loadGoogleMapsWebSdk,
+} from '../config/googleMaps';
 import { isValidCoordinate } from './coordinates';
 
 export const LOCATION_STORAGE_KEY = '@homeease/saved_location';
@@ -68,6 +73,9 @@ interface CachedGeocodeEntry {
 // In-memory cache map
 const memoryCache = new Map<string, CachedGeocodeEntry>();
 let isCacheHydrated = false;
+// Circuit-breaker when client API key is Android/iOS-SDK-restricted or HTTP-referer-restricted
+// (where native Maps SDK works, while raw JS REST fetch to maps.googleapis.com returns REQUEST_DENIED or times out)
+let directGoogleRestBlocked = false;
 
 /**
  * Calculates Great-Circle distance between two coordinates in meters (Haversine formula).
@@ -180,10 +188,34 @@ export async function isLocationServicesEnabled(): Promise<boolean> {
   }
   try {
     return await Location.hasServicesEnabledAsync();
-  } catch (error) {
-    console.log('[LocationService] hasServicesEnabledAsync notice:', error);
+  } catch {
     return false;
   }
+}
+
+/**
+ * Ensures device location services are enabled.
+ * When `promptUser` is true on Android, triggers the native Google Play Services
+ * one-tap "Turn on Location" dialog (`Location.enableNetworkProviderAsync`) in-app.
+ */
+export async function ensureLocationServicesEnabled(promptUser = false): Promise<boolean> {
+  const alreadyEnabled = await isLocationServicesEnabled();
+  if (alreadyEnabled) return true;
+
+  if (
+    promptUser &&
+    Platform.OS === 'android' &&
+    typeof Location.enableNetworkProviderAsync === 'function'
+  ) {
+    try {
+      await Location.enableNetworkProviderAsync();
+      return await isLocationServicesEnabled();
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -273,13 +305,33 @@ export async function hasRequestedPermissionBefore(): Promise<boolean> {
 
 /**
  * Get current GPS coordinates once using balanced accuracy.
- * Verifies location services and handles failures gracefully.
+ * Verifies location services (optionally prompting Android Google Play Services dialog)
+ * and falls back cleanly without spamming logs when GPS is turned off.
  */
-export async function getCurrentLocation(): Promise<UserCoordinates | null> {
+export async function getCurrentLocation(options?: {
+  promptToEnable?: boolean;
+  silentIfDisabled?: boolean;
+}): Promise<UserCoordinates | null> {
   try {
-    const servicesEnabled = await isLocationServicesEnabled();
+    const servicesEnabled = await ensureLocationServicesEnabled(
+      Boolean(options?.promptToEnable)
+    );
     if (!servicesEnabled) {
-      console.log('[LocationService] Device GPS / location services are disabled');
+      // Try cached OS last-known fix quietly before returning null
+      try {
+        const cachedPos = await Location.getLastKnownPositionAsync();
+        if (
+          cachedPos &&
+          isValidCoordinate(cachedPos.coords.latitude, cachedPos.coords.longitude)
+        ) {
+          return {
+            latitude: cachedPos.coords.latitude,
+            longitude: cachedPos.coords.longitude,
+          };
+        }
+      } catch {
+        // Ignore when provider is disabled
+      }
       return null;
     }
 
@@ -297,15 +349,13 @@ export async function getCurrentLocation(): Promise<UserCoordinates | null> {
       !position ||
       !isValidCoordinate(position.coords.latitude, position.coords.longitude)
     ) {
-      console.warn('[LocationService] Current GPS fix is unavailable.');
       return null;
     }
     return {
       latitude: position.coords.latitude,
       longitude: position.coords.longitude,
     };
-  } catch (error) {
-    console.log('[LocationService] getCurrentLocation notice:', error);
+  } catch {
     return null;
   }
 }
@@ -454,15 +504,119 @@ export function isPlaceholderCoordinate(latitude: number, longitude: number): bo
   );
 }
 
+function parseGoogleAddressComponents(
+  components: any[],
+  formattedFallback?: string
+): FormattedAddress {
+  let houseNumber = '';
+  let street = '';
+  let sublocality = '';
+  let locality = '';
+  let administrativeArea = '';
+  let pincode = '';
+
+  for (const c of components || []) {
+    const types: string[] = c.types || [];
+    const longName: string = c.long_name || c.longText || '';
+    if (types.includes('street_number') || types.includes('premise')) {
+      if (!houseNumber) houseNumber = longName;
+    } else if (types.includes('route')) {
+      street = longName;
+    } else if (
+      types.includes('sublocality') ||
+      types.includes('sublocality_level_1') ||
+      types.includes('neighborhood')
+    ) {
+      if (!sublocality) sublocality = longName;
+    } else if (types.includes('locality')) {
+      locality = longName;
+    } else if (types.includes('administrative_area_level_2') && !locality) {
+      locality = longName;
+    } else if (types.includes('administrative_area_level_1')) {
+      administrativeArea = longName;
+    } else if (types.includes('postal_code')) {
+      const cleaned = longName.replace(/\D/g, '');
+      if (cleaned.length === 6) pincode = cleaned;
+    }
+  }
+
+  const area =
+    sublocality ||
+    street ||
+    locality ||
+    formattedFallback?.split(',')[0]?.trim() ||
+    'Selected location';
+  const city = locality || sublocality || 'Hyderabad';
+  const state = administrativeArea || 'Telangana';
+
+  const lineParts = [houseNumber, street, area].filter(Boolean);
+  const addressLine = lineParts.length > 0 ? lineParts.join(', ') : area || city;
+
+  let formattedAddress = '';
+  if (area && city && area.toLowerCase() !== city.toLowerCase()) {
+    formattedAddress = `${area}, ${city}`;
+  } else if (area) {
+    formattedAddress = area;
+  } else {
+    formattedAddress = city || 'Current location';
+  }
+
+  const fullParts = [addressLine, city, state, pincode].filter(Boolean);
+  const fullAddress = formattedFallback || fullParts.join(', ');
+
+  return {
+    formattedAddress,
+    shortAddress: area || city,
+    houseNumber,
+    street,
+    area,
+    city,
+    state,
+    pincode,
+    addressLine,
+    fullAddress,
+  };
+}
+
 /**
- * Reverse geocodes coordinates using Google Maps Geocoding API (with 5s timeout).
+ * Reverse geocodes coordinates using Google Maps Geocoding API (JS SDK on Web, REST on Native).
  */
 async function googleReverseGeocode(lat: number, lng: number): Promise<FormattedAddress | null> {
-  const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
+  const apiKey = getGoogleMapsApiKey();
   if (!apiKey) return null;
 
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && !hasGoogleMapsAuthFailed()) {
+    try {
+      const gmaps = await loadGoogleMapsWebSdk(apiKey);
+      if (gmaps?.Geocoder) {
+        const geocoder = new gmaps.Geocoder();
+        const webResult = await new Promise<FormattedAddress | null>((resolve) => {
+          geocoder.geocode({ location: { lat, lng } }, (results: any[], status: string) => {
+            if (status === 'OK' && Array.isArray(results) && results.length > 0) {
+              resolve(
+                parseGoogleAddressComponents(
+                  results[0].address_components || [],
+                  results[0].formatted_address
+                )
+              );
+            } else {
+              resolve(null);
+            }
+          });
+        });
+        if (webResult) return webResult;
+      }
+    } catch {
+      // Fall through to REST or backend proxy if Web Maps JS Geocoder is unavailable
+    }
+  }
+
+  if (directGoogleRestBlocked) {
+    return null;
+  }
+
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  const timeoutId = setTimeout(() => controller.abort(), 2200);
 
   try {
     const res = await fetch(
@@ -473,83 +627,85 @@ async function googleReverseGeocode(lat: number, lng: number): Promise<Formatted
 
     if (!res.ok) return null;
     const data = await res.json();
+    if (data.status === 'REQUEST_DENIED' || data.status === 'OVER_QUERY_LIMIT') {
+      directGoogleRestBlocked = true;
+      return null;
+    }
     if (data.status !== 'OK' || !data.results || data.results.length === 0) return null;
 
     const first = data.results[0];
-    const components = first.address_components || [];
-
-    let houseNumber = '';
-    let street = '';
-    let sublocality = '';
-    let locality = '';
-    let administrativeArea = '';
-    let pincode = '';
-
-    for (const c of components) {
-      const types: string[] = c.types || [];
-      if (types.includes('street_number')) houseNumber = c.long_name;
-      else if (types.includes('route')) street = c.long_name;
-      else if (types.includes('sublocality') || types.includes('sublocality_level_1') || types.includes('neighborhood')) {
-        if (!sublocality) sublocality = c.long_name;
-      } else if (types.includes('locality')) {
-        locality = c.long_name;
-      } else if (types.includes('administrative_area_level_2') && !locality) {
-        locality = c.long_name;
-      } else if (types.includes('administrative_area_level_1')) {
-        administrativeArea = c.long_name;
-      } else if (types.includes('postal_code')) {
-        const cleaned = c.long_name.replace(/\D/g, '');
-        if (cleaned.length === 6) pincode = cleaned;
-      }
-    }
-
-    const area = sublocality || street || locality || 'Selected location';
-    const city = locality || sublocality || 'Hyderabad';
-    const state = administrativeArea || 'Telangana';
-
-    const lineParts = [houseNumber, street, area].filter(Boolean);
-    const addressLine = lineParts.length > 0 ? lineParts.join(', ') : area || city;
-
-    let formattedAddress = '';
-    if (area && city && area.toLowerCase() !== city.toLowerCase()) {
-      formattedAddress = `${area}, ${city}`;
-    } else if (area) {
-      formattedAddress = area;
-    } else {
-      formattedAddress = city || 'Current location';
-    }
-
-    const fullParts = [addressLine, city, state, pincode].filter(Boolean);
-    const fullAddress = first.formatted_address || fullParts.join(', ');
-
-    return {
-      formattedAddress,
-      shortAddress: area || city,
-      houseNumber,
-      street,
-      area,
-      city,
-      state,
-      pincode,
-      addressLine,
-      fullAddress,
-    };
-  } catch (err) {
+    return parseGoogleAddressComponents(
+      first.address_components || [],
+      first.formatted_address
+    );
+  } catch {
     clearTimeout(timeoutId);
-    console.log('[LocationService] Google reverse geocode notice:', err);
+    // Avoid repeated 2.2s stalls and canceled-fetch log spam when mobile network or key restriction blocks direct REST geocoding
+    directGoogleRestBlocked = true;
     return null;
   }
 }
 
 /**
- * Searches places/locations using Google Maps Geocoding API if key is configured.
+ * Searches places/locations using Google Maps Places/Geocoding API if key is configured.
  */
 async function googleSearchLocations(query: string): Promise<UserLocationData[]> {
-  const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
+  const apiKey = getGoogleMapsApiKey();
   if (!apiKey) return [];
 
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && !hasGoogleMapsAuthFailed()) {
+    try {
+      const gmaps = await loadGoogleMapsWebSdk(apiKey);
+      if (gmaps?.places?.AutocompleteService) {
+        const service = new gmaps.places.AutocompleteService();
+        const predictions = await new Promise<any[]>((resolve) => {
+          service.getPlacePredictions(
+            { input: query, componentRestrictions: { country: 'in' } },
+            (preds: any[], status: string) => {
+              if (status === 'OK' && Array.isArray(preds)) resolve(preds.slice(0, 5));
+              else resolve([]);
+            }
+          );
+        });
+        if (predictions.length > 0) {
+          return predictions.map((pred) => {
+            const mainText =
+              pred.structured_formatting?.main_text ||
+              pred.description?.split(',')[0] ||
+              'Selected location';
+            const secondaryText = pred.structured_formatting?.secondary_text || 'Hyderabad';
+            return {
+              coordinates: { latitude: NaN, longitude: NaN },
+              placeId: `gmaps:${pred.place_id}`,
+              address: {
+                formattedAddress: `${mainText}, ${secondaryText}`,
+                shortAddress: mainText,
+                houseNumber: '',
+                building: '',
+                street: '',
+                area: mainText,
+                city: 'Hyderabad',
+                state: 'Telangana',
+                pincode: '',
+                addressLine: mainText,
+                fullAddress: pred.description || `${mainText}, ${secondaryText}`,
+              },
+              isCustomSelected: true,
+            };
+          });
+        }
+      }
+    } catch {
+      // Fall through to REST geocoding or backend search proxy
+    }
+  }
+
+  if (directGoogleRestBlocked) {
+    return [];
+  }
+
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  const timeoutId = setTimeout(() => controller.abort(), 2200);
 
   try {
     const res = await fetch(
@@ -560,57 +716,29 @@ async function googleSearchLocations(query: string): Promise<UserLocationData[]>
 
     if (!res.ok) return [];
     const data = await res.json();
+    if (data.status === 'REQUEST_DENIED' || data.status === 'OVER_QUERY_LIMIT') {
+      directGoogleRestBlocked = true;
+      return [];
+    }
     if (data.status !== 'OK' || !data.results) return [];
 
     return data.results.slice(0, 5).map((item: any) => {
-      const components = item.address_components || [];
-      let street = '';
-      let sublocality = '';
-      let locality = '';
-      let state = '';
-      let pincode = '';
-
-      for (const c of components) {
-        const types: string[] = c.types || [];
-        if (types.includes('route')) street = c.long_name;
-        else if (types.includes('sublocality') || types.includes('sublocality_level_1')) sublocality = c.long_name;
-        else if (types.includes('locality')) locality = c.long_name;
-        else if (types.includes('administrative_area_level_1')) state = c.long_name;
-        else if (types.includes('postal_code')) {
-          const cleaned = c.long_name.replace(/\D/g, '');
-          if (cleaned.length === 6) pincode = cleaned;
-        }
-      }
-
-      const area =
-        sublocality || street || locality || item.formatted_address?.split(',')[0] || 'Selected location';
-      const city = locality || 'Hyderabad';
-      const formattedAddress = area && city && area !== city ? `${area}, ${city}` : area || city;
-
+      const parsed = parseGoogleAddressComponents(
+        item.address_components || [],
+        item.formatted_address
+      );
       return {
         coordinates: {
           latitude: item.geometry.location.lat,
           longitude: item.geometry.location.lng,
         },
-        address: {
-          formattedAddress,
-          shortAddress: area,
-          houseNumber: '',
-          building: '',
-          street,
-          area,
-          city,
-          state: state || 'Telangana',
-          pincode,
-          addressLine: area,
-          fullAddress: item.formatted_address || formattedAddress,
-        },
+        address: parsed,
         isCustomSelected: true,
       };
     });
-  } catch (err) {
+  } catch {
     clearTimeout(timeoutId);
-    console.log('[LocationService] Google search notice:', err);
+    directGoogleRestBlocked = true;
     return [];
   }
 }
@@ -642,14 +770,16 @@ export async function reverseGeocodeLocation(coords: UserCoordinates): Promise<F
     return cached;
   }
 
-  // 2. Direct Google Maps Geocoding API
-  const googleResult = await googleReverseGeocode(coords.latitude, coords.longitude);
-  if (googleResult) {
-    saveToCache(coords.latitude, coords.longitude, googleResult);
-    return googleResult;
+  // 2. On Web, prefer loaded Google Maps JS SDK Geocoder first
+  if (Platform.OS === 'web') {
+    const webGoogleResult = await googleReverseGeocode(coords.latitude, coords.longitude);
+    if (webGoogleResult) {
+      saveToCache(coords.latitude, coords.longitude, webGoogleResult);
+      return webGoogleResult;
+    }
   }
 
-  // 3. Backend Proxy reverse geocode (Spring Boot GeoService with server cache)
+  // 3. Backend Proxy reverse geocode (Spring Boot GeoService with server cache; works without device GPS)
   try {
     const backendPlace = await geoApi.reverseGeocode(coords.latitude, coords.longitude);
     if (backendPlace) {
@@ -692,73 +822,82 @@ export async function reverseGeocodeLocation(coords: UserCoordinates): Promise<F
       saveToCache(coords.latitude, coords.longitude, resolved);
       return resolved;
     }
-  } catch (backendErr) {
-    console.log('[LocationService] Backend reverse geocode notice:', backendErr);
+  } catch {
+    // Fall through to native OS geocoder
   }
 
-  // 4. Native expo-location fallback
-  try {
-    const servicesOn = await isLocationServicesEnabled();
-    if (servicesOn) {
-      const results = await Location.reverseGeocodeAsync({
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-      });
+  // 4. Native expo-location fallback (uses OS Geocoder; works with foreground permission even when GPS toggle is off)
+  if (Platform.OS !== 'web') {
+    try {
+      const perm = await checkLocationPermission();
+      if (perm.granted) {
+        const results = await Location.reverseGeocodeAsync({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        });
 
-      if (results && results.length > 0) {
-        const item = results[0];
+        if (results && results.length > 0) {
+          const item = results[0];
 
-        const street = item.street || '';
-        const streetNumber = item.streetNumber || '';
-        const name = item.name || '';
-        const district = item.district || '';
-        const subregion = item.subregion || '';
-        const city = item.city || district || subregion || 'Hyderabad';
-        const state = item.region || 'Telangana';
-        const rawPincode = item.postalCode || '';
-        const pincode = rawPincode.replace(/\D/g, '').length === 6 ? rawPincode.replace(/\D/g, '') : '';
+          const street = item.street || '';
+          const streetNumber = item.streetNumber || '';
+          const name = item.name || '';
+          const district = item.district || '';
+          const subregion = item.subregion || '';
+          const city = item.city || district || subregion || 'Hyderabad';
+          const state = item.region || 'Telangana';
+          const rawPincode = item.postalCode || '';
+          const pincode = rawPincode.replace(/\D/g, '').length === 6 ? rawPincode.replace(/\D/g, '') : '';
 
-        const houseNumber = streetNumber || (name && /^\d+/.test(name) ? name : '');
-        const building = name && name !== houseNumber && name !== street ? name : '';
-        const area = district || subregion || (name && !/^\d+/.test(name) ? name : '') || street || city;
+          const houseNumber = streetNumber || (name && /^\d+/.test(name) ? name : '');
+          const building = name && name !== houseNumber && name !== street ? name : '';
+          const area = district || subregion || (name && !/^\d+/.test(name) ? name : '') || street || city;
 
-        const lineParts = [houseNumber, building, street, area].filter(Boolean);
-        const addressLine = lineParts.length > 0 ? lineParts.join(', ') : area || city;
+          const lineParts = [houseNumber, building, street, area].filter(Boolean);
+          const addressLine = lineParts.length > 0 ? lineParts.join(', ') : area || city;
 
-        let formattedAddress = '';
-        if (area && city && area.toLowerCase() !== city.toLowerCase()) {
-          formattedAddress = `${area}, ${city}`;
-        } else if (area) {
-          formattedAddress = area;
-        } else if (city) {
-          formattedAddress = city;
-        } else {
-          formattedAddress = 'Current location';
+          let formattedAddress = '';
+          if (area && city && area.toLowerCase() !== city.toLowerCase()) {
+            formattedAddress = `${area}, ${city}`;
+          } else if (area) {
+            formattedAddress = area;
+          } else if (city) {
+            formattedAddress = city;
+          } else {
+            formattedAddress = 'Current location';
+          }
+
+          const fullParts = [addressLine, city, state, pincode].filter(Boolean);
+          const fullAddress = fullParts.join(', ');
+
+          const resolved: FormattedAddress = {
+            formattedAddress,
+            shortAddress: area || city || 'Current location',
+            houseNumber,
+            building,
+            street,
+            area: area || city || 'Current location',
+            city,
+            state,
+            pincode,
+            addressLine,
+            fullAddress,
+          };
+
+          saveToCache(coords.latitude, coords.longitude, resolved);
+          return resolved;
         }
-
-        const fullParts = [addressLine, city, state, pincode].filter(Boolean);
-        const fullAddress = fullParts.join(', ');
-
-        const resolved: FormattedAddress = {
-          formattedAddress,
-          shortAddress: area || city || 'Current location',
-          houseNumber,
-          building,
-          street,
-          area: area || city || 'Current location',
-          city,
-          state,
-          pincode,
-          addressLine,
-          fullAddress,
-        };
-
-        saveToCache(coords.latitude, coords.longitude, resolved);
-        return resolved;
       }
+    } catch {
+      // Ignore native OS geocoder errors
     }
-  } catch (error) {
-    console.log('[LocationService] native reverseGeocode fallback notice:', error);
+
+    // 5. Final fallback: direct Google REST Geocoding if unrestricted key is configured
+    const nativeGoogleResult = await googleReverseGeocode(coords.latitude, coords.longitude);
+    if (nativeGoogleResult) {
+      saveToCache(coords.latitude, coords.longitude, nativeGoogleResult);
+      return nativeGoogleResult;
+    }
   }
 
   const coordinateLabel = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;
@@ -816,10 +955,12 @@ export async function searchLocations(query: string): Promise<UserLocationData[]
   const results: UserLocationData[] = [];
   const seenNames = new Set<string>();
 
-  // 1. Try Google Maps search if API key is configured
-  const googleResults = await googleSearchLocations(trimmed);
-  if (googleResults.length > 0) {
-    return googleResults;
+  // 1. On Web, prefer Google Maps JS Places Autocomplete first
+  if (Platform.OS === 'web') {
+    const googleResults = await googleSearchLocations(trimmed);
+    if (googleResults.length > 0) {
+      return googleResults;
+    }
   }
 
   // 2. Query backend search proxy
@@ -872,11 +1013,11 @@ export async function searchLocations(query: string): Promise<UserLocationData[]
     console.log('[LocationService] Backend search notice:', err);
   }
 
-  // 3. Fallback to native geocoder
-  if (results.length < 3 && trimmed.length >= 3) {
+  // 3. Fallback to native OS geocoder (works with foreground permission even if GPS hardware is off)
+  if (Platform.OS !== 'web' && results.length < 3 && trimmed.length >= 3) {
     try {
-      const servicesOn = await isLocationServicesEnabled();
-      if (servicesOn) {
+      const perm = await checkLocationPermission();
+      if (perm.granted) {
         const geoResults = await Location.geocodeAsync(trimmed);
         for (const geo of geoResults.slice(0, 3)) {
           const rev = await reverseGeocodeLocation({
@@ -901,6 +1042,14 @@ export async function searchLocations(query: string): Promise<UserLocationData[]
     }
   }
 
+  // 4. Final fallback on Native: direct Google REST search if unrestricted key is configured
+  if (Platform.OS !== 'web' && results.length === 0) {
+    const nativeGoogleResults = await googleSearchLocations(trimmed);
+    if (nativeGoogleResults.length > 0) {
+      return nativeGoogleResults;
+    }
+  }
+
   return results;
 }
 
@@ -913,7 +1062,52 @@ export async function searchLocations(query: string): Promise<UserLocationData[]
 export async function resolveLocationCoordinates(item: UserLocationData): Promise<UserLocationData | null> {
   if (isValidCoordinate(item.coordinates?.latitude, item.coordinates?.longitude)) return item;
   if (!item.placeId) return null;
-  const detail = await geoApi.placeDetail(item.placeId);
+
+  if (
+    Platform.OS === 'web' &&
+    item.placeId.startsWith('gmaps:') &&
+    typeof window !== 'undefined' &&
+    !hasGoogleMapsAuthFailed()
+  ) {
+    const rawPlaceId = item.placeId.slice('gmaps:'.length);
+    try {
+      const gmaps = await loadGoogleMapsWebSdk();
+      if (gmaps?.Geocoder) {
+        const geocoder = new gmaps.Geocoder();
+        const resolved = await new Promise<UserLocationData | null>((resolve) => {
+          geocoder.geocode({ placeId: rawPlaceId }, (results: any[], status: string) => {
+            if (status === 'OK' && Array.isArray(results) && results[0]?.geometry?.location) {
+              const loc = results[0].geometry.location;
+              const lat = typeof loc.lat === 'function' ? loc.lat() : Number(loc.lat);
+              const lng = typeof loc.lng === 'function' ? loc.lng() : Number(loc.lng);
+              if (isValidCoordinate(lat, lng)) {
+                const parsed = parseGoogleAddressComponents(
+                  results[0].address_components || [],
+                  results[0].formatted_address
+                );
+                resolve({
+                  ...item,
+                  coordinates: { latitude: lat, longitude: lng },
+                  address: {
+                    ...item.address,
+                    ...parsed,
+                    shortAddress: item.address.shortAddress || parsed.shortAddress,
+                  },
+                });
+                return;
+              }
+            }
+            resolve(null);
+          });
+        });
+        if (resolved) return resolved;
+      }
+    } catch {
+      // Fall back to backend placeDetail if needed
+    }
+  }
+
+  const detail = await geoApi.placeDetail(item.placeId.replace(/^gmaps:/, ''));
   if (!detail || !isValidCoordinate(detail.lat, detail.lon)) return null;
   return { ...item, coordinates: { latitude: detail.lat, longitude: detail.lon } };
 }

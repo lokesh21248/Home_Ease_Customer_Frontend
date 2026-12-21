@@ -25,6 +25,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import type { TextInputInstance } from 'react-native';
@@ -47,11 +48,13 @@ import { Address, bookingApi, userApi } from '../../src/api/client';
 import { isValidCoordinate } from '../../src/services/coordinates';
 import {
   checkLocationPermission,
+  ensureLocationServicesEnabled,
   FormattedAddress,
   getCentroidForPincode,
   getCurrentLocation,
   isLocationServicesEnabled,
   PRESET_LOCALITIES,
+  promptEnableLocationServices,
   requestLocationPermission,
   resolveLocationCoordinates,
   reverseGeocodeLocation,
@@ -304,11 +307,14 @@ export default function LocationSelectScreen() {
         return;
       }
 
-      // Check if foreground GPS permission is already granted without forcing an OS prompt on mount
+      // Check if foreground GPS permission AND device location services are already active without prompting on mount
       try {
-        const perm = await checkLocationPermission();
-        if (perm.granted && isMounted) {
-          const live = await getCurrentLocation();
+        const [perm, servicesOn] = await Promise.all([
+          checkLocationPermission(),
+          isLocationServicesEnabled(),
+        ]);
+        if (perm.granted && servicesOn && isMounted) {
+          const live = await getCurrentLocation({ silentIfDisabled: true });
           if (live && isMounted && isValidCoordinate(live.latitude, live.longitude)) {
             setSelectedCoords(live);
             mapRef.current?.animateToCoordinate(live, 450);
@@ -526,15 +532,6 @@ export default function LocationSelectScreen() {
     setDetectingGps(true);
 
     try {
-      const servicesOn = await isLocationServicesEnabled();
-      if (!servicesOn) {
-        Alert.alert(
-          'Location Services Disabled',
-          'Please enable GPS / Location Services on your device to detect your current location.'
-        );
-        return;
-      }
-
       let perm = await checkLocationPermission();
       if (!perm.granted) {
         perm = await requestLocationPermission();
@@ -547,7 +544,13 @@ export default function LocationSelectScreen() {
         return;
       }
 
-      const coords = await getCurrentLocation();
+      const servicesOn = await ensureLocationServicesEnabled(true);
+      if (!servicesOn) {
+        promptEnableLocationServices();
+        return;
+      }
+
+      const coords = await getCurrentLocation({ promptToEnable: true });
       if (!coords || !isValidCoordinate(coords.latitude, coords.longitude)) {
         Alert.alert(
           'Unable to Detect GPS',
@@ -733,16 +736,17 @@ export default function LocationSelectScreen() {
         >
           <View style={styles.topSearchCard}>
             <View style={styles.searchRow}>
-              <Pressable
+              <TouchableOpacity
                 testID="location-back-btn"
-                style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+                activeOpacity={0.78}
+                style={styles.backBtn}
                 onPress={handleBack}
-                hitSlop={8}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityRole="button"
                 accessibilityLabel="Go back"
               >
                 <ChevronLeft size={22} color={TEXT_DARK} strokeWidth={2.2} />
-              </Pressable>
+              </TouchableOpacity>
 
               <View style={styles.searchInputBox}>
                 <Search size={17} color={TEXT_MUTED} style={styles.searchLeadIcon} />
@@ -836,13 +840,11 @@ export default function LocationSelectScreen() {
                     </View>
                   ) : searchResults.length > 0 ? (
                     searchResults.map((item, idx) => (
-                      <Pressable
+                      <TouchableOpacity
                         key={`${item.placeId || item.address.formattedAddress}-${idx}`}
                         testID={`location-result-${idx}`}
-                        style={({ pressed }) => [
-                          styles.dropdownItem,
-                          pressed && styles.dropdownItemPressed,
-                        ]}
+                        activeOpacity={0.78}
+                        style={styles.dropdownItem}
                         onPress={() => void handleSelectLocation(item)}
                         accessibilityRole="button"
                       >
@@ -857,7 +859,7 @@ export default function LocationSelectScreen() {
                             {item.address.fullAddress || item.address.formattedAddress}
                           </Text>
                         </View>
-                      </Pressable>
+                      </TouchableOpacity>
                     ))
                   ) : (
                     <View style={styles.dropdownStateRow}>
@@ -872,12 +874,10 @@ export default function LocationSelectScreen() {
                       <>
                         <Text style={styles.dropdownSectionLabel}>SAVED ADDRESSES</Text>
                         {savedAddresses.slice(0, 3).map((addr) => (
-                          <Pressable
+                          <TouchableOpacity
                             key={addr.id}
-                            style={({ pressed }) => [
-                              styles.dropdownItem,
-                              pressed && styles.dropdownItemPressed,
-                            ]}
+                            activeOpacity={0.78}
+                            style={styles.dropdownItem}
                             onPress={() => void handleSelectSavedAddress(addr)}
                           >
                             <View style={styles.dropdownPinCircle}>
@@ -892,7 +892,7 @@ export default function LocationSelectScreen() {
                                 {addr.pincode ? `(${addr.pincode})` : ''}
                               </Text>
                             </View>
-                          </Pressable>
+                          </TouchableOpacity>
                         ))}
                       </>
                     ) : null}
@@ -903,13 +903,11 @@ export default function LocationSelectScreen() {
                         p.name
                       )
                     ).map((preset) => (
-                      <Pressable
+                      <TouchableOpacity
                         key={preset.name}
                         testID={`location-preset-${preset.pincode}`}
-                        style={({ pressed }) => [
-                          styles.dropdownItem,
-                          pressed && styles.dropdownItemPressed,
-                        ]}
+                        activeOpacity={0.78}
+                        style={styles.dropdownItem}
                         onPress={() => void handleSelectPreset(preset)}
                       >
                         <View style={styles.dropdownPinCircle}>
@@ -923,7 +921,7 @@ export default function LocationSelectScreen() {
                             {preset.city} • {preset.pincode}
                           </Text>
                         </View>
-                      </Pressable>
+                      </TouchableOpacity>
                     ))}
                   </>
                 )}
@@ -946,26 +944,22 @@ export default function LocationSelectScreen() {
         {/* ─── FLOATING RIGHT MAP CONTROLS (Current Location + Zoom +/-) ─── */}
         <View style={styles.mapRightControls}>
           <View style={styles.currentLocationRow}>
-            <Pressable
+            <TouchableOpacity
               testID="location-current-pill"
-              style={({ pressed }) => [
-                styles.currentLocPill,
-                pressed && styles.controlPressed,
-              ]}
+              activeOpacity={0.82}
+              style={styles.currentLocPill}
               onPress={() => void handleUseCurrentLocation()}
               disabled={detectingGps}
               accessibilityRole="button"
               accessibilityLabel="Use current location"
             >
               <Text style={styles.currentLocPillText}>Current Location</Text>
-            </Pressable>
+            </TouchableOpacity>
 
-            <Pressable
+            <TouchableOpacity
               testID="location-current-icon-btn"
-              style={({ pressed }) => [
-                styles.squareMapBtn,
-                pressed && styles.controlPressed,
-              ]}
+              activeOpacity={0.82}
+              style={styles.squareMapBtn}
               onPress={() => void handleUseCurrentLocation()}
               disabled={detectingGps}
               accessibilityRole="button"
@@ -976,35 +970,31 @@ export default function LocationSelectScreen() {
               ) : (
                 <CrosshairIcon color={TEXT_DARK} />
               )}
-            </Pressable>
+            </TouchableOpacity>
           </View>
 
           <View style={styles.zoomCard}>
-            <Pressable
+            <TouchableOpacity
               testID="location-zoom-in"
-              style={({ pressed }) => [
-                styles.zoomBtn,
-                pressed && styles.controlPressed,
-              ]}
+              activeOpacity={0.75}
+              style={styles.zoomBtn}
               onPress={() => mapRef.current?.zoomIn()}
               accessibilityRole="button"
               accessibilityLabel="Zoom in"
             >
               <Ionicons name="add" size={20} color={TEXT_DARK} />
-            </Pressable>
+            </TouchableOpacity>
             <View style={styles.zoomDivider} />
-            <Pressable
+            <TouchableOpacity
               testID="location-zoom-out"
-              style={({ pressed }) => [
-                styles.zoomBtn,
-                pressed && styles.controlPressed,
-              ]}
+              activeOpacity={0.75}
+              style={styles.zoomBtn}
               onPress={() => mapRef.current?.zoomOut()}
               accessibilityRole="button"
               accessibilityLabel="Zoom out"
             >
               <Ionicons name="remove" size={20} color={TEXT_DARK} />
-            </Pressable>
+            </TouchableOpacity>
           </View>
         </View>
       </View>
@@ -1065,12 +1055,10 @@ export default function LocationSelectScreen() {
         </View>
 
         {/* Resolved Street / Area / City / State / PIN + Inline Edit Pencil */}
-        <Pressable
+        <TouchableOpacity
           testID="location-resolved-address"
-          style={({ pressed }) => [
-            styles.addressRow,
-            pressed && { opacity: 0.8 },
-          ]}
+          activeOpacity={0.78}
+          style={styles.addressRow}
           onPress={() => {
             setIsSearchFocused(true);
             searchInputRef.current?.focus();
@@ -1083,7 +1071,7 @@ export default function LocationSelectScreen() {
             {'\u00A0\u00A0'}
             <Ionicons name="pencil" size={13.5} color="#64748B" />
           </Text>
-        </Pressable>
+        </TouchableOpacity>
 
         {/* Optional Doorstep Input */}
         <TextInput
@@ -1101,14 +1089,11 @@ export default function LocationSelectScreen() {
           {ADDRESS_TAGS.map((tag) => {
             const active = addressTag === tag.key;
             return (
-              <Pressable
+              <TouchableOpacity
                 key={tag.key}
                 testID={`location-tag-${tag.key.toLowerCase()}`}
-                style={({ pressed }) => [
-                  styles.tagChip,
-                  active && styles.tagChipActive,
-                  pressed && styles.pressed,
-                ]}
+                activeOpacity={0.8}
+                style={[styles.tagChip, active && styles.tagChipActive]}
                 onPress={() => setAddressTag(tag.key)}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
@@ -1117,19 +1102,19 @@ export default function LocationSelectScreen() {
                 <Text style={[styles.tagChipText, active && styles.tagChipTextActive]}>
                   {tag.label} {tag.emoji}
                 </Text>
-              </Pressable>
+              </TouchableOpacity>
             );
           })}
         </View>
 
         {/* Primary Two-Line Confirm CTA */}
-        <Pressable
+        <TouchableOpacity
           testID="location-confirm-btn"
-          style={({ pressed }) => [
+          activeOpacity={0.88}
+          style={[
             styles.confirmBtn,
             serviceStatus === 'unserviceable' && styles.confirmBtnUnserviceable,
             isCtaDisabled && styles.confirmBtnDisabled,
-            pressed && !isCtaDisabled && styles.confirmBtnPressed,
           ]}
           onPress={() => void handleConfirmLocation()}
           disabled={isCtaDisabled}
@@ -1146,7 +1131,7 @@ export default function LocationSelectScreen() {
               </Text>
             </>
           )}
-        </Pressable>
+        </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
   );

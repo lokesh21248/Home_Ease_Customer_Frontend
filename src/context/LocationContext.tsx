@@ -10,6 +10,7 @@ import {
   UserLocationData,
   requestLocationPermission,
   checkLocationPermission,
+  isLocationServicesEnabled,
   getCurrentLocation,
   reverseGeocodeLocation,
   getSavedLocation,
@@ -97,16 +98,17 @@ export function LocationProvider({ children }: { children: ReactNode }) {
   /**
    * Fetch current GPS location, reverse geocode, and verify serviceability
    */
-  const fetchAndSetCurrentLocation = useCallback(async (): Promise<boolean> => {
-    setLoading(true);
-    setError(null);
+  const fetchAndSetCurrentLocation = useCallback(
+    async (promptToEnable = true): Promise<boolean> => {
+      setLoading(true);
+      setError(null);
 
-    const coords = await getCurrentLocation();
-    if (!coords) {
-      setError('Unable to detect your location. Please check GPS settings.');
-      setLoading(false);
-      return false;
-    }
+      const coords = await getCurrentLocation({ promptToEnable });
+      if (!coords) {
+        setError('Unable to detect your location. Please check GPS settings.');
+        setLoading(false);
+        return false;
+      }
 
     const formatted = await reverseGeocodeLocation(coords);
 
@@ -176,7 +178,7 @@ export function LocationProvider({ children }: { children: ReactNode }) {
       }
 
       setPermissionDenied(false);
-      return await fetchAndSetCurrentLocation();
+      return await fetchAndSetCurrentLocation(forcePrompt);
     },
     [fetchAndSetCurrentLocation, requestPermission]
   );
@@ -260,13 +262,18 @@ export function LocationProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // 4. Permission granted and no custom address selected — quietly refresh if needed
+      // 4. Permission granted and no custom address selected — quietly refresh only if device GPS is actually turned on
+      const servicesOn = await isLocationServicesEnabled();
+      if (!servicesOn || !isMounted) {
+        return;
+      }
+
       if (!saved) {
         setLoading(true);
       }
 
       try {
-        const coords = await getCurrentLocation();
+        const coords = await getCurrentLocation({ silentIfDisabled: true });
         if (coords && isMounted) {
           const rev = await reverseGeocodeLocation(coords);
           if (isMounted) {

@@ -1,5 +1,11 @@
 import React from 'react';
-import { View, Text, StyleSheet, Pressable, Platform } from 'react-native';
+import {
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LayoutGrid, Calendar, Heart, User } from 'lucide-react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -119,35 +125,37 @@ export function BottomNavigation({
           const color = isActive ? PRIMARY_BLUE : INACTIVE_GRAY;
 
           return (
-            <Pressable
-              key={item.key}
-              testID={`bottom-tab-${item.key}`}
-              style={({ pressed }) => [styles.navItem, pressed && { opacity: 0.8 }]}
-              onPress={() => handlePress(item)}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: isActive }}
-              accessibilityLabel={item.label}
-            >
-              <View style={styles.indicatorSlot}>
-                {isActive ? <View style={styles.activeIndicator} /> : null}
-              </View>
-
-              <View style={styles.iconContainer}>
-                {item.icon(color, isActive)}
-              </View>
-
-              <Text
-                style={[
-                  styles.label,
-                  isActive ? styles.labelActive : styles.labelInactive,
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
+            <View key={item.key} style={styles.navItemCell}>
+              <TouchableOpacity
+                testID={`bottom-tab-${item.key}`}
+                activeOpacity={0.78}
+                style={styles.navItemTouch}
+                onPress={() => handlePress(item)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: isActive }}
+                accessibilityLabel={item.label}
               >
-                {item.label}
-              </Text>
-            </Pressable>
+                <View style={styles.indicatorSlot}>
+                  {isActive ? <View style={styles.activeIndicator} /> : null}
+                </View>
+
+                <View style={styles.iconContainer}>
+                  {item.icon(color, isActive)}
+                </View>
+
+                <Text
+                  style={[
+                    styles.label,
+                    isActive ? styles.labelActive : styles.labelInactive,
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  {item.label}
+                </Text>
+              </TouchableOpacity>
+            </View>
           );
         })}
       </View>
@@ -157,19 +165,24 @@ export function BottomNavigation({
 
 const styles = StyleSheet.create({
   container: {
+    width: '100%',
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
     borderTopColor: BORDER_LIGHT,
   },
   navRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'stretch',
     height: 58,
   },
-  navItem: {
+  navItemCell: {
     flex: 1,
-    flexBasis: 0,
     minWidth: 0,
+  },
+  navItemTouch: {
+    flex: 1,
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 2,

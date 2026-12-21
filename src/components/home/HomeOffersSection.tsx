@@ -3,10 +3,10 @@ import {
   ActivityIndicator,
   LayoutChangeEvent,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -137,11 +137,11 @@ function CouponTicketCard({
         </View>
       ) : null}
 
-      <Pressable
-        style={({ pressed }) => [
+      <TouchableOpacity
+        activeOpacity={0.86}
+        style={[
           styles.offerBodyPressable,
           isCompact && styles.offerBodyCompact,
-          pressed && styles.pressed,
         ]}
         onPress={() => onPressCard(coupon)}
         accessibilityRole="button"
@@ -164,18 +164,18 @@ function CouponTicketCard({
             {description}
           </Text>
         </View>
-      </Pressable>
+      </TouchableOpacity>
 
       <View style={[styles.bottomPillZone, isCompact && styles.bottomPillZoneCompact]}>
-        <Pressable
+        <TouchableOpacity
           testID={`coupon-copy-${coupon.code}`}
-          style={({ pressed }) => [
+          activeOpacity={0.82}
+          style={[
             styles.codePill,
             isCopied && styles.codePillCopied,
-            pressed && styles.codePillPressed,
           ]}
           onPress={() => onCopyCode(coupon.code)}
-          hitSlop={4}
+          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
           accessibilityRole="button"
           accessibilityLabel={`Copy promo code ${coupon.code}`}
         >
@@ -194,7 +194,7 @@ function CouponTicketCard({
             size={14}
             color={isCopied ? COPIED_GREEN : PRIMARY_BLUE}
           />
-        </Pressable>
+        </TouchableOpacity>
       </View>
     </View>
   );

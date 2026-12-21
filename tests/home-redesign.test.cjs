@@ -58,3 +58,25 @@ test('AWS backend URLs remain unchanged without Railway migration', () => {
   assert.equal(client.includes('railway.app'), false);
   assert.equal(client.includes('sslip.io/api/v1'), true);
 });
+
+test('Home components never pass function style={({ pressed }) => ...} props dropped by NativeWind on Android', () => {
+  const files = [
+    'src/components/home/HomeScreen.tsx',
+    'src/components/home/HomeHeroSection.tsx',
+    'src/components/home/PromoBanner.tsx',
+    'src/components/home/HomeOffersSection.tsx',
+    'src/components/home/ExploreServicesGrid.tsx',
+    'src/components/home/BottomNavigation.tsx',
+    'src/components/home/HomeRecentBookings.tsx',
+    'src/components/home/HomeEasePassBanner.tsx',
+    'src/components/common/CartSummaryBar.tsx',
+  ];
+  for (const rel of files) {
+    const src = readRel(rel);
+    assert.equal(
+      /style=\{\(\s*\{\s*pressed/.test(src),
+      false,
+      `${rel} must use static object/array styles rather than Pressable render-function styles under NativeWind`
+    );
+  }
+});

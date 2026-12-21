@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import {
   Platform,
-  Pressable,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -103,12 +103,10 @@ export function HomeHeroSection({
       ]}
     >
       <View style={styles.topBar}>
-        <Pressable
+        <TouchableOpacity
           testID="home-location-selector"
-          style={({ pressed }) => [
-            styles.locationContainer,
-            pressed && styles.pressed,
-          ]}
+          activeOpacity={0.82}
+          style={styles.locationContainer}
           onPress={handleLocation}
           accessibilityRole="button"
           accessibilityLabel={`${areaTitle}, ${locationSubtitle}`}
@@ -141,18 +139,15 @@ export function HomeHeroSection({
               {locationSubtitle}
             </Text>
           </View>
-        </Pressable>
+        </TouchableOpacity>
 
         <View style={styles.rightActionsRow}>
-          <Pressable
+          <TouchableOpacity
             testID="home-language-toggle"
-            style={({ pressed }) => [
-              styles.langPill,
-              isCompact && styles.langPillCompact,
-              pressed && styles.pressed,
-            ]}
+            activeOpacity={0.82}
+            style={[styles.langPill, isCompact && styles.langPillCompact]}
             onPress={() => void toggleLanguage()}
-            hitSlop={4}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
             accessibilityRole="button"
             accessibilityLabel="Switch language between English and Telugu"
           >
@@ -163,17 +158,14 @@ export function HomeHeroSection({
             <Text style={[styles.langText, language === 'te' && styles.langActive]}>
               తె
             </Text>
-          </Pressable>
+          </TouchableOpacity>
 
-          <Pressable
+          <TouchableOpacity
             testID="home-notifications-button"
-            style={({ pressed }) => [
-              styles.bellButton,
-              isCompact && styles.bellButtonCompact,
-              pressed && styles.pressed,
-            ]}
+            activeOpacity={0.82}
+            style={[styles.bellButton, isCompact && styles.bellButtonCompact]}
             onPress={handleNotification}
-            hitSlop={4}
+            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
             accessibilityRole="button"
             accessibilityLabel={`Notifications${unreadCount ? `, ${unreadCount} active` : ''}`}
           >
@@ -185,7 +177,7 @@ export function HomeHeroSection({
                 </Text>
               </View>
             ) : null}
-          </Pressable>
+          </TouchableOpacity>
         </View>
       </View>
     </View>

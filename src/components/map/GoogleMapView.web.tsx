@@ -1,12 +1,11 @@
 /**
  * GoogleMapView (Web implementation)
  *
- * Metro resolves this `.web.tsx` module on web while Android and iOS use
- * `GoogleMapView.tsx` (`react-native-maps`).
- * - In `picker` mode (or when `showCenterPin` is true), renders a smooth,
- *   interactive Web Mercator street-tile map with pointer drag-to-pan,
- *   wheel/button zoom, camera animations, and `DeliveryCenterPin`.
- * - In `tracking` / `view` modes, preserves the lightweight preview card.
+ * Connects the configured `EXPO_PUBLIC_GOOGLE_MAPS_API_KEY` via the official
+ * Google Maps JavaScript SDK (`google.maps.Map`) with `MINIMAL_LIGHT_MAP_STYLE`
+ * on Web, matching Android/iOS `react-native-maps` (`PROVIDER_GOOGLE`).
+ * Automatically degrades to interactive street tiles only if no API key is set
+ * or if `window.gm_authFailure` fires (e.g. restricted HTTP referer).
  */
 
 import React, {
@@ -23,14 +22,21 @@ import {
   LayoutChangeEvent,
   StyleProp,
   StyleSheet,
-  Text,
   View,
   ViewStyle,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
-import { Colors, Typography } from '../../constants/theme';
-import { isValidCoordinate } from '../../services/coordinates';
+import { MINIMAL_LIGHT_MAP_STYLE } from '../../constants/mapStyle';
+import {
+  getGoogleMapsApiKey,
+  hasGoogleMapsAuthFailed,
+  loadGoogleMapsWebSdk,
+  onGoogleMapsAuthFailure,
+} from '../../config/googleMaps';
+import {
+  isValidCoordinate,
+  toGoogleMapCoordinates,
+} from '../../services/coordinates';
 import { DeliveryCenterPin } from './DeliveryCenterPin';
 
 export interface Coordinates {
@@ -101,8 +107,8 @@ export interface GoogleMapViewProps {
   style?: StyleProp<ViewStyle>;
 }
 
-const DEFAULT_LAT = 17.4156;
-const DEFAULT_LNG = 78.4347;
+const DEFAULT_LAT = 17.4947;
+const DEFAULT_LNG = 78.3996;
 const TILE_SIZE = 256;
 const MIN_ZOOM = 10;
 const MAX_ZOOM = 19;
@@ -151,27 +157,29 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       customerLat,
       customerLng,
       customerLocation,
-      customerAddress,
       customerGpsLat,
       customerGpsLng,
       partnerLat,
       partnerLng,
       providerLocation,
       hasPartnerLocation,
+      routeCoordinates,
+      coordinateFormat = 'geojson',
       showCenterPin = false,
       centerPinLabel = 'Deliver here',
       onCoordinatesChange,
       onMapMoved,
-      etaText,
-      distanceText,
       onRecenterPress,
       onMapLoaded,
+      onError,
       style,
     },
     ref
   ) {
     const effCustomerLat = customerLocation?.latitude ?? customerLat;
     const effCustomerLng = customerLocation?.longitude ?? customerLng;
+    const effPartnerLat = providerLocation?.latitude ?? partnerLat;
+    const effPartnerLng = providerLocation?.longitude ?? partnerLng;
 
     const startLat = isValidCoordinate(initialRegion?.latitude ?? NaN, initialRegion?.longitude ?? NaN)
       ? initialRegion!.latitude
@@ -189,6 +197,10 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           ? initialLng!
           : DEFAULT_LNG;
 
+    const apiKey = getGoogleMapsApiKey();
+    const [useFallbackTiles, setUseFallbackTiles] = useState<boolean>(
+      !apiKey || hasGoogleMapsAuthFailed()
+    );
     const [center, setCenter] = useState<Coordinates>({ latitude: startLat, longitude: startLng });
     const [zoom, setZoom] = useState<number>(
       initialRegion?.latitudeDelta
@@ -200,38 +212,27 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       height: 520,
     });
 
+    const mapDomRef = useRef<HTMLDivElement | null>(null);
+    const googleMapInstanceRef = useRef<any>(null);
+    const customerMarkerRef = useRef<any>(null);
+    const partnerMarkerRef = useRef<any>(null);
+    const polylineRef = useRef<any>(null);
+    const suppressNextIdleEmitRef = useRef<boolean>(true);
+
     const centerRef = useRef(center);
     centerRef.current = center;
     const zoomRef = useRef(zoom);
     zoomRef.current = zoom;
 
-    const dragRef = useRef<{
-      active: boolean;
-      startClientX: number;
-      startClientY: number;
-      startWorldX: number;
-      startWorldY: number;
-      moved: boolean;
-    }>({
-      active: false,
-      startClientX: 0,
-      startClientY: 0,
-      startWorldX: 0,
-      startWorldY: 0,
-      moved: false,
-    });
+    const onCoordsRef = useRef(onCoordinatesChange);
+    onCoordsRef.current = onCoordinatesChange;
+    const onMovedRef = useRef(onMapMoved);
+    onMovedRef.current = onMapMoved;
 
     const pinLiftAnim = useRef(new Animated.Value(0)).current;
     const shadowScaleAnim = useRef(new Animated.Value(1)).current;
 
-    const emitCoords = useCallback(
-      (next: Coordinates) => {
-        if (!isValidCoordinate(next.latitude, next.longitude)) return;
-        onCoordinatesChange?.(next);
-        onMapMoved?.(next);
-      },
-      [onCoordinatesChange, onMapMoved]
-    );
+    const isPicker = mode === 'picker' || showCenterPin;
 
     const liftPin = useCallback(() => {
       Animated.parallel([
@@ -247,20 +248,187 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       ]).start();
     }, [pinLiftAnim, shadowScaleAnim]);
 
+    const emitCoords = useCallback((next: Coordinates) => {
+      if (!isValidCoordinate(next.latitude, next.longitude)) return;
+      onCoordsRef.current?.(next);
+      onMovedRef.current?.(next);
+    }, []);
+
+    // Subscribe to Google Maps auth failure to degrade cleanly if referer/key is rejected
+    useEffect(() => {
+      return onGoogleMapsAuthFailure(() => {
+        setUseFallbackTiles(true);
+        onError?.('Google Maps API key rejected for current web origin; using street tile fallback');
+      });
+    }, [onError]);
+
+    // Mount official Google Maps JavaScript SDK instance when API key is connected
+    useEffect(() => {
+      if (useFallbackTiles || !apiKey) return;
+      let cancelled = false;
+      const listeners: any[] = [];
+
+      loadGoogleMapsWebSdk(apiKey)
+        .then((gmaps) => {
+          if (cancelled || !mapDomRef.current || hasGoogleMapsAuthFailed()) {
+            if (hasGoogleMapsAuthFailed()) setUseFallbackTiles(true);
+            return;
+          }
+
+          const map = new gmaps.Map(mapDomRef.current, {
+            center: { lat: centerRef.current.latitude, lng: centerRef.current.longitude },
+            zoom: zoomRef.current,
+            styles: MINIMAL_LIGHT_MAP_STYLE,
+            disableDefaultUI: true,
+            clickableIcons: false,
+            gestureHandling: 'greedy',
+            backgroundColor: '#FAFAFA',
+          });
+
+          googleMapInstanceRef.current = map;
+          suppressNextIdleEmitRef.current = true;
+
+          listeners.push(
+            map.addListener('dragstart', () => {
+              if (isPicker) liftPin();
+            })
+          );
+
+          listeners.push(
+            map.addListener('idle', () => {
+              const c = map.getCenter();
+              const z = map.getZoom();
+              if (typeof z === 'number') setZoom(z);
+              if (c) {
+                const next = { latitude: c.lat(), longitude: c.lng() };
+                setCenter(next);
+                if (isPicker) {
+                  dropPin();
+                  if (suppressNextIdleEmitRef.current) {
+                    suppressNextIdleEmitRef.current = false;
+                  } else {
+                    emitCoords(next);
+                  }
+                }
+              }
+            })
+          );
+
+          onMapLoaded?.();
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setUseFallbackTiles(true);
+            onError?.(err?.message || 'Unable to load Google Maps Web SDK');
+          }
+        });
+
+      return () => {
+        cancelled = true;
+        listeners.forEach((l) => {
+          try {
+            l?.remove?.();
+          } catch {}
+        });
+        googleMapInstanceRef.current = null;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [apiKey, useFallbackTiles, isPicker]);
+
+    // Sync markers and route polyline in tracking / view mode when Google Maps JS instance is active
+    useEffect(() => {
+      const map = googleMapInstanceRef.current;
+      const gmaps = typeof window !== 'undefined' ? (window as any).google?.maps : null;
+      if (!map || !gmaps || isPicker) return;
+
+      if (isValidCoordinate(effCustomerLat ?? NaN, effCustomerLng ?? NaN)) {
+        const pos = { lat: effCustomerLat!, lng: effCustomerLng! };
+        if (!customerMarkerRef.current) {
+          customerMarkerRef.current = new gmaps.Marker({
+            position: pos,
+            map,
+            title: 'Destination',
+          });
+        } else {
+          customerMarkerRef.current.setPosition(pos);
+        }
+      }
+
+      const hasPartner =
+        (hasPartnerLocation || Boolean(providerLocation)) &&
+        isValidCoordinate(effPartnerLat ?? NaN, effPartnerLng ?? NaN);
+      if (hasPartner) {
+        const pPos = { lat: effPartnerLat!, lng: effPartnerLng! };
+        if (!partnerMarkerRef.current) {
+          partnerMarkerRef.current = new gmaps.Marker({
+            position: pPos,
+            map,
+            title: 'Service Partner',
+          });
+        } else {
+          partnerMarkerRef.current.setPosition(pPos);
+        }
+      }
+
+      if (routeCoordinates && routeCoordinates.length >= 2) {
+        const first = routeCoordinates[0];
+        const coords =
+          first && typeof first === 'object' && 'latitude' in first
+            ? (routeCoordinates as Coordinates[]).filter((c) =>
+                isValidCoordinate(c.latitude, c.longitude)
+              )
+            : toGoogleMapCoordinates(routeCoordinates as [number, number][], coordinateFormat);
+        const path = coords.map((c) => ({ lat: c.latitude, lng: c.longitude }));
+        if (!polylineRef.current) {
+          polylineRef.current = new gmaps.Polyline({
+            path,
+            geodesic: true,
+            strokeColor: '#075EE7',
+            strokeOpacity: 0.95,
+            strokeWeight: 5,
+            map,
+          });
+        } else {
+          polylineRef.current.setPath(path);
+        }
+      }
+    }, [
+      isPicker,
+      effCustomerLat,
+      effCustomerLng,
+      effPartnerLat,
+      effPartnerLng,
+      hasPartnerLocation,
+      providerLocation,
+      routeCoordinates,
+      coordinateFormat,
+    ]);
+
     const jumpTo = useCallback(
       (coord: Coordinates, nextZoom?: number, shouldEmit = true) => {
         if (!isValidCoordinate(coord.latitude, coord.longitude)) return;
-        liftPin();
+        const gmap = googleMapInstanceRef.current;
+        if (gmap && !useFallbackTiles) {
+          if (isPicker) liftPin();
+          if (!shouldEmit) suppressNextIdleEmitRef.current = true;
+          gmap.panTo({ lat: coord.latitude, lng: coord.longitude });
+          if (typeof nextZoom === 'number') {
+            gmap.setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(nextZoom))));
+          }
+          return;
+        }
+
+        if (isPicker) liftPin();
         setCenter(coord);
         if (typeof nextZoom === 'number') {
           setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(nextZoom))));
         }
         setTimeout(() => {
-          dropPin();
+          if (isPicker) dropPin();
           if (shouldEmit) emitCoords(coord);
         }, 160);
       },
-      [liftPin, dropPin, emitCoords]
+      [useFallbackTiles, isPicker, liftPin, dropPin, emitCoords]
     );
 
     useImperativeHandle(
@@ -276,10 +444,20 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
         },
         fitRouteBounds: () => {},
         zoomIn: () => {
-          setZoom((z) => Math.min(MAX_ZOOM, z + 1));
+          const gmap = googleMapInstanceRef.current;
+          if (gmap && !useFallbackTiles) {
+            gmap.setZoom(Math.min(MAX_ZOOM, (gmap.getZoom() || zoomRef.current) + 1));
+          } else {
+            setZoom((z) => Math.min(MAX_ZOOM, z + 1));
+          }
         },
         zoomOut: () => {
-          setZoom((z) => Math.max(MIN_ZOOM, z - 1));
+          const gmap = googleMapInstanceRef.current;
+          if (gmap && !useFallbackTiles) {
+            gmap.setZoom(Math.max(MIN_ZOOM, (gmap.getZoom() || zoomRef.current) - 1));
+          } else {
+            setZoom((z) => Math.max(MIN_ZOOM, z - 1));
+          }
         },
         animateToRegion: (region: WebRegion) => {
           jumpTo(
@@ -291,12 +469,8 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           jumpTo(coord);
         },
       }),
-      [onRecenterPress, customerGpsLat, customerGpsLng, effCustomerLat, effCustomerLng, jumpTo]
+      [onRecenterPress, customerGpsLat, customerGpsLng, effCustomerLat, effCustomerLng, jumpTo, useFallbackTiles]
     );
-
-    useEffect(() => {
-      onMapLoaded?.();
-    }, [onMapLoaded]);
 
     const handleLayout = useCallback((e: LayoutChangeEvent) => {
       const { width, height } = e.nativeEvent.layout;
@@ -309,10 +483,18 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       }
     }, []);
 
-    const isPicker = mode === 'picker' || showCenterPin;
+    // Fallback slippy street tiles (used only when API key is missing or restricted on current web host)
+    const dragRef = useRef({
+      active: false,
+      startClientX: 0,
+      startClientY: 0,
+      startWorldX: 0,
+      startWorldY: 0,
+      moved: false,
+    });
 
     const tiles = useMemo(() => {
-      if (!isPicker) return [];
+      if (!useFallbackTiles) return [];
       const z = zoom;
       const numTiles = Math.pow(2, z);
       const centerWorld = latLngToWorldPx(center.latitude, center.longitude, z);
@@ -339,151 +521,136 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
         }
       }
       return list;
-    }, [isPicker, zoom, center.latitude, center.longitude, viewport.width, viewport.height]);
+    }, [useFallbackTiles, zoom, center.latitude, center.longitude, viewport.width, viewport.height]);
 
-    if (isPicker) {
-      const handlePointerDown = (e: any) => {
-        const clientX = e.nativeEvent?.clientX ?? e.clientX ?? 0;
-        const clientY = e.nativeEvent?.clientY ?? e.clientY ?? 0;
-        const world = latLngToWorldPx(centerRef.current.latitude, centerRef.current.longitude, zoomRef.current);
-        dragRef.current = {
-          active: true,
-          startClientX: clientX,
-          startClientY: clientY,
-          startWorldX: world.x,
-          startWorldY: world.y,
-          moved: false,
-        };
-        try {
-          e.currentTarget?.setPointerCapture?.(e.pointerId);
-        } catch {}
-        liftPin();
-      };
-
-      const handlePointerMove = (e: any) => {
-        if (!dragRef.current.active) return;
-        const clientX = e.nativeEvent?.clientX ?? e.clientX ?? 0;
-        const clientY = e.nativeEvent?.clientY ?? e.clientY ?? 0;
-        const dx = clientX - dragRef.current.startClientX;
-        const dy = clientY - dragRef.current.startClientY;
-        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-          dragRef.current.moved = true;
-        }
-        const next = worldPxToLatLng(
-          dragRef.current.startWorldX - dx,
-          dragRef.current.startWorldY - dy,
-          zoomRef.current
-        );
-        setCenter(next);
-      };
-
-      const handlePointerUp = () => {
-        if (!dragRef.current.active) return;
-        const didMove = dragRef.current.moved;
-        dragRef.current.active = false;
-        dropPin();
-        if (didMove) {
-          emitCoords(centerRef.current);
-        }
-      };
-
-      const handleWheel = (e: any) => {
-        const deltaY = e.nativeEvent?.deltaY ?? e.deltaY ?? 0;
-        if (deltaY === 0) return;
-        setZoom((z) =>
-          deltaY < 0 ? Math.min(MAX_ZOOM, z + 1) : Math.max(MIN_ZOOM, z - 1)
-        );
-      };
-
-      const webInteractiveProps: any = {
-        onPointerDown: handlePointerDown,
-        onPointerMove: handlePointerMove,
-        onPointerUp: handlePointerUp,
-        onPointerCancel: handlePointerUp,
-        onWheel: handleWheel,
-      };
-
+    if (!useFallbackTiles) {
       return (
         <View
-          testID="interactive-picker-map"
+          testID="google-maps-web-view"
           onLayout={handleLayout}
           style={[styles.pickerContainer, style]}
-          {...webInteractiveProps}
         >
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              // Subtle desaturation to match MINIMAL_LIGHT_MAP_STYLE on native
-              { filter: 'saturate(0.45) brightness(1.03) contrast(0.96)' } as any,
-            ]}
-            pointerEvents="none"
-          >
-            {tiles.map((tile) => (
-              <Image
-                key={tile.key}
-                source={{ uri: tile.url }}
-                style={[
-                  styles.tileImage,
-                  {
-                    left: tile.left,
-                    top: tile.top,
-                  },
-                ]}
-                contentFit="cover"
-                transition={120}
-              />
-            ))}
-          </View>
+          {React.createElement('div', {
+            ref: mapDomRef,
+            style: {
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              width: '100%',
+              height: '100%',
+            },
+          })}
 
+          {isPicker ? (
+            <DeliveryCenterPin
+              label={centerPinLabel}
+              pinLiftAnim={pinLiftAnim}
+              shadowScaleAnim={shadowScaleAnim}
+            />
+          ) : null}
+        </View>
+      );
+    }
+
+    const handlePointerDown = (e: any) => {
+      const clientX = e.nativeEvent?.clientX ?? e.clientX ?? 0;
+      const clientY = e.nativeEvent?.clientY ?? e.clientY ?? 0;
+      const world = latLngToWorldPx(centerRef.current.latitude, centerRef.current.longitude, zoomRef.current);
+      dragRef.current = {
+        active: true,
+        startClientX: clientX,
+        startClientY: clientY,
+        startWorldX: world.x,
+        startWorldY: world.y,
+        moved: false,
+      };
+      try {
+        e.currentTarget?.setPointerCapture?.(e.pointerId);
+      } catch {}
+      if (isPicker) liftPin();
+    };
+
+    const handlePointerMove = (e: any) => {
+      if (!dragRef.current.active) return;
+      const clientX = e.nativeEvent?.clientX ?? e.clientX ?? 0;
+      const clientY = e.nativeEvent?.clientY ?? e.clientY ?? 0;
+      const dx = clientX - dragRef.current.startClientX;
+      const dy = clientY - dragRef.current.startClientY;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+        dragRef.current.moved = true;
+      }
+      const next = worldPxToLatLng(
+        dragRef.current.startWorldX - dx,
+        dragRef.current.startWorldY - dy,
+        zoomRef.current
+      );
+      setCenter(next);
+    };
+
+    const handlePointerUp = () => {
+      if (!dragRef.current.active) return;
+      const didMove = dragRef.current.moved;
+      dragRef.current.active = false;
+      if (isPicker) dropPin();
+      if (didMove) {
+        emitCoords(centerRef.current);
+      }
+    };
+
+    const handleWheel = (e: any) => {
+      const deltaY = e.nativeEvent?.deltaY ?? e.deltaY ?? 0;
+      if (deltaY === 0) return;
+      setZoom((z) => (deltaY < 0 ? Math.min(MAX_ZOOM, z + 1) : Math.max(MIN_ZOOM, z - 1)));
+    };
+
+    const webInteractiveProps: any = {
+      onPointerDown: handlePointerDown,
+      onPointerMove: handlePointerMove,
+      onPointerUp: handlePointerUp,
+      onPointerCancel: handlePointerUp,
+      onWheel: handleWheel,
+    };
+
+    return (
+      <View
+        testID="interactive-picker-map"
+        onLayout={handleLayout}
+        style={[styles.pickerContainer, style]}
+        {...webInteractiveProps}
+      >
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            { filter: 'saturate(0.45) brightness(1.03) contrast(0.96)' } as any,
+          ]}
+          pointerEvents="none"
+        >
+          {tiles.map((tile) => (
+            <Image
+              key={tile.key}
+              source={{ uri: tile.url }}
+              style={[
+                styles.tileImage,
+                {
+                  left: tile.left,
+                  top: tile.top,
+                },
+              ]}
+              contentFit="cover"
+              transition={120}
+            />
+          ))}
+        </View>
+
+        {isPicker ? (
           <DeliveryCenterPin
             label={centerPinLabel}
             pinLiftAnim={pinLiftAnim}
             shadowScaleAnim={shadowScaleAnim}
           />
-        </View>
-      );
-    }
-
-    const effPartnerLat = providerLocation?.latitude ?? partnerLat;
-    const effPartnerLng = providerLocation?.longitude ?? partnerLng;
-    const hasCustomer = isValidCoordinate(effCustomerLat ?? NaN, effCustomerLng ?? NaN);
-    const hasPartner =
-      (hasPartnerLocation || Boolean(providerLocation)) &&
-      isValidCoordinate(effPartnerLat ?? NaN, effPartnerLng ?? NaN);
-
-    return (
-      <View style={[styles.container, style]}>
-        <View style={styles.card}>
-          <View style={styles.iconWrap}>
-            <Ionicons name="map-outline" size={28} color={Colors.primary} />
-          </View>
-          <Text style={styles.title}>
-            {mode === 'tracking'
-              ? 'Live Map Available on Mobile App'
-              : 'Map Preview Available on Mobile App'}
-          </Text>
-          <Text style={styles.subtitle}>
-            {customerAddress
-              ? customerAddress
-              : 'Interactive Google Maps tracking runs on Android and iOS.'}
-          </Text>
-          {etaText || distanceText ? (
-            <Text style={styles.meta}>
-              {[etaText, distanceText].filter(Boolean).join(' • ')}
-            </Text>
-          ) : null}
-          {hasCustomer || hasPartner ? (
-            <Text style={styles.coords}>
-              {hasPartner
-                ? `Partner: ${effPartnerLat!.toFixed(5)}, ${effPartnerLng!.toFixed(5)}`
-                : ''}
-              {hasPartner && hasCustomer ? '  |  ' : ''}
-              {hasCustomer
-                ? `Destination: ${effCustomerLat!.toFixed(5)}, ${effCustomerLng!.toFixed(5)}`
-                : ''}
-            </Text>
-          ) : null}
-        </View>
+        ) : null}
       </View>
     );
   }
@@ -493,7 +660,7 @@ const styles = StyleSheet.create({
   pickerContainer: {
     flex: 1,
     minHeight: 260,
-    backgroundColor: '#EDF2F7',
+    backgroundColor: '#FAFAFA',
     overflow: 'hidden',
     position: 'relative',
     // @ts-ignore web cursor & touch gesture hints
@@ -507,60 +674,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: TILE_SIZE,
     height: TILE_SIZE,
-  },
-  container: {
-    flex: 1,
-    minHeight: 200,
-    backgroundColor: '#EEF2FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-  },
-  card: {
-    maxWidth: 360,
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 20,
-    alignItems: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  iconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  title: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 15,
-    color: '#0F172A',
-    textAlign: 'center',
-  },
-  subtitle: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 13,
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  meta: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: 13,
-    color: Colors.primary,
-    marginTop: 2,
-  },
-  coords: {
-    fontFamily: Typography.fontFamily.regular,
-    fontSize: 11,
-    color: '#94A3B8',
-    textAlign: 'center',
-    marginTop: 4,
   },
 });
 

@@ -38,3 +38,21 @@ test('DeliveryCenterPin renders red house teardrop pin and target crosshair bull
   assert.equal(pin.includes('#EF4444'), true);
   assert.equal(pin.includes('<Ellipse'), true);
 });
+
+test('Google Maps API key helper is wired into app.config.ts, locationService, and GoogleMapView.web without hardcoding secrets', () => {
+  const appCfg = readRel('app.config.ts');
+  assert.equal(appCfg.includes('googleMapsApiKey'), true);
+  assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(appCfg), false);
+
+  const gmapsHelper = readRel('src/config/googleMaps.ts');
+  assert.equal(gmapsHelper.includes('EXPO_PUBLIC_GOOGLE_MAPS_API_KEY'), true);
+  assert.equal(gmapsHelper.includes('loadGoogleMapsWebSdk'), true);
+  assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(gmapsHelper), false);
+
+  const webMap = readRel('src/components/map/GoogleMapView.web.tsx');
+  assert.equal(webMap.includes('loadGoogleMapsWebSdk'), true);
+  assert.equal(webMap.includes('MINIMAL_LIGHT_MAP_STYLE'), true);
+
+  const select = readRel('app/location/select.tsx');
+  assert.equal(/style=\{\(\s*\{\s*pressed/.test(select), false);
+});

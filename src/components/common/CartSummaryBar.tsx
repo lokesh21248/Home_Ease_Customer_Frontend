@@ -1,8 +1,8 @@
 import React from 'react';
 import {
-  Pressable,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -71,12 +71,12 @@ export function CartSummaryBar({
             ]
       }
     >
-      <Pressable
+      <TouchableOpacity
         testID="cart-summary-cta"
-        style={({ pressed }) => [
+        activeOpacity={0.9}
+        style={[
           styles.bar,
           isCompact && styles.barCompact,
-          pressed && styles.barPressed,
         ]}
         onPress={handleContinue}
         accessibilityRole="button"
@@ -104,7 +104,7 @@ export function CartSummaryBar({
           </Text>
           <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
         </View>
-      </Pressable>
+      </TouchableOpacity>
     </View>
   );
 }

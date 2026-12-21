@@ -5,6 +5,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -105,6 +106,8 @@ function ServiceGridCard({
   const hasRemoteImage = Boolean(service.imageUrl && !imgFailed);
 
   const isCompactCard = cardWidth < 98;
+  const cardPad = isCompactCard ? 6.5 : 8;
+  const imageSize = Math.max(48, Math.floor(cardWidth - cardPad * 2 - 2));
   const lineHeight = isCompactCard ? 16 : 17;
   const titleHeight = Math.ceil(lineHeight * 2 * Math.max(1, fontScale));
   const addBtnSize = isCompactCard ? 27 : 29;
@@ -171,17 +174,17 @@ function ServiceGridCard({
           accessibilityRole="button"
           accessibilityLabel={`${service.name}, ${priceLabel}`}
         >
-          <View style={styles.imageContainer}>
+          <View style={[styles.imageContainer, { height: imageSize }]}>
             {hasRemoteImage ? (
               <Image
                 source={{ uri: service.imageUrl }}
-                style={styles.cardImage}
+                style={{ width: '100%', height: imageSize }}
                 contentFit="cover"
                 transition={150}
                 onError={() => setImgFailed(true)}
               />
             ) : (
-              <View style={styles.iconFallback}>
+              <View style={[styles.iconFallback, { height: imageSize }]}>
                 <Ionicons
                   name={getServiceTradeIcon(service.name)}
                   size={26}
@@ -403,15 +406,16 @@ export function ExploreServicesGrid({
           {t('exploreServicesTitle')}
         </Text>
 
-        <Pressable
-          style={({ pressed }) => [styles.viewAllButton, pressed && { opacity: 0.78 }]}
+        <TouchableOpacity
+          activeOpacity={0.78}
+          style={styles.viewAllButton}
           onPress={handleViewAll}
-          hitSlop={8}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
           accessibilityLabel="View all explore services"
         >
           <Text style={styles.viewAllText}>{t('viewAll')} →</Text>
-        </Pressable>
+        </TouchableOpacity>
       </View>
 
       <View style={styles.gridOuter}>
