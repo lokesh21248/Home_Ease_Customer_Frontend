@@ -3,10 +3,10 @@ import {
   ActivityIndicator,
   LayoutChangeEvent,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -137,64 +137,68 @@ function CouponTicketCard({
         </View>
       ) : null}
 
-      <TouchableOpacity
-        activeOpacity={0.86}
-        style={[
-          styles.offerBodyPressable,
-          isCompact && styles.offerBodyCompact,
-        ]}
+      <Pressable
         onPress={() => onPressCard(coupon)}
         accessibilityRole="button"
         accessibilityLabel={`${title}, ${description}`}
       >
-        <Text
-          style={[styles.offerTitle, isCompact && styles.offerTitleCompact]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.85}
+        <View
+          style={[
+            styles.offerBodyPressable,
+            isCompact && styles.offerBodyCompact,
+          ]}
         >
-          {title}
-        </Text>
-        <View style={[styles.descBox, { minHeight: descMinHeight }]}>
           <Text
-            style={[styles.offerDesc, isCompact && styles.offerDescCompact]}
-            numberOfLines={2}
-            ellipsizeMode="tail"
+            style={[styles.offerTitle, isCompact && styles.offerTitleCompact]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
           >
-            {description}
+            {title}
           </Text>
+          <View style={[styles.descBox, { minHeight: descMinHeight }]}>
+            <Text
+              style={[styles.offerDesc, isCompact && styles.offerDescCompact]}
+              numberOfLines={2}
+              ellipsizeMode="tail"
+            >
+              {description}
+            </Text>
+          </View>
         </View>
-      </TouchableOpacity>
+      </Pressable>
 
       <View style={[styles.bottomPillZone, isCompact && styles.bottomPillZoneCompact]}>
-        <TouchableOpacity
+        <Pressable
           testID={`coupon-copy-${coupon.code}`}
-          activeOpacity={0.82}
-          style={[
-            styles.codePill,
-            isCopied && styles.codePillCopied,
-          ]}
           onPress={() => onCopyCode(coupon.code)}
-          hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+          hitSlop={4}
           accessibilityRole="button"
           accessibilityLabel={`Copy promo code ${coupon.code}`}
         >
-          <Text
+          <View
             style={[
-              styles.codeText,
-              isCompact && styles.codeTextCompact,
-              isCopied && styles.codeTextCopied,
+              styles.codePill,
+              isCopied && styles.codePillCopied,
             ]}
-            numberOfLines={1}
           >
-            {isCopied ? t('copiedCode') : coupon.code}
-          </Text>
-          <Ionicons
-            name={isCopied ? 'checkmark-circle' : 'copy-outline'}
-            size={14}
-            color={isCopied ? COPIED_GREEN : PRIMARY_BLUE}
-          />
-        </TouchableOpacity>
+            <Text
+              style={[
+                styles.codeText,
+                isCompact && styles.codeTextCompact,
+                isCopied && styles.codeTextCopied,
+              ]}
+              numberOfLines={1}
+            >
+              {isCopied ? t('copiedCode') : coupon.code}
+            </Text>
+            <Ionicons
+              name={isCopied ? 'checkmark-circle' : 'copy-outline'}
+              size={14}
+              color={isCopied ? COPIED_GREEN : PRIMARY_BLUE}
+            />
+          </View>
+        </Pressable>
       </View>
     </View>
   );

@@ -1,8 +1,8 @@
 import React from 'react';
 import {
+  Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -71,40 +71,42 @@ export function CartSummaryBar({
             ]
       }
     >
-      <TouchableOpacity
+      <Pressable
         testID="cart-summary-cta"
-        activeOpacity={0.9}
-        style={[
-          styles.bar,
-          isCompact && styles.barCompact,
-        ]}
         onPress={handleContinue}
         accessibilityRole="button"
         accessibilityLabel={`${selectedCount} ${label}, ₹${Math.round(cart.total)}, ${t('viewCart')}`}
       >
-        <View style={[styles.bagIconWrap, isCompact && styles.bagIconWrapCompact]}>
-          <Ionicons name="bag-handle-outline" size={20} color="#FFFFFF" />
-        </View>
+        <View
+          style={[
+            styles.bar,
+            isCompact && styles.barCompact,
+          ]}
+        >
+          <View style={[styles.bagIconWrap, isCompact && styles.bagIconWrapCompact]}>
+            <Ionicons name="bag-handle-outline" size={20} color="#FFFFFF" />
+          </View>
 
-        <View style={styles.summaryCol}>
-          <Text style={styles.countText} numberOfLines={1}>
-            {selectedCount} {label}
-          </Text>
-          <Text
-            style={[styles.totalText, isCompact && styles.totalTextCompact]}
-            numberOfLines={1}
-          >
-            ₹{Math.round(cart.total).toLocaleString('en-IN')}
-          </Text>
-        </View>
+          <View style={styles.summaryCol}>
+            <Text style={styles.countText} numberOfLines={1}>
+              {selectedCount} {label}
+            </Text>
+            <Text
+              style={[styles.totalText, isCompact && styles.totalTextCompact]}
+              numberOfLines={1}
+            >
+              ₹{Math.round(cart.total).toLocaleString('en-IN')}
+            </Text>
+          </View>
 
-        <View style={[styles.ctaPill, isCompact && styles.ctaPillCompact]}>
-          <Text style={[styles.ctaText, isCompact && styles.ctaTextCompact]} numberOfLines={1}>
-            {t('viewCart')}
-          </Text>
-          <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+          <View style={[styles.ctaPill, isCompact && styles.ctaPillCompact]}>
+            <Text style={[styles.ctaText, isCompact && styles.ctaTextCompact]} numberOfLines={1}>
+              {t('viewCart')}
+            </Text>
+            <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+          </View>
         </View>
-      </TouchableOpacity>
+      </Pressable>
     </View>
   );
 }

@@ -25,7 +25,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import type { TextInputInstance } from 'react-native';
@@ -736,17 +735,17 @@ export default function LocationSelectScreen() {
         >
           <View style={styles.topSearchCard}>
             <View style={styles.searchRow}>
-              <TouchableOpacity
+              <Pressable
                 testID="location-back-btn"
-                activeOpacity={0.78}
-                style={styles.backBtn}
                 onPress={handleBack}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel="Go back"
               >
-                <ChevronLeft size={22} color={TEXT_DARK} strokeWidth={2.2} />
-              </TouchableOpacity>
+                <View style={styles.backBtn}>
+                  <ChevronLeft size={22} color={TEXT_DARK} strokeWidth={2.2} />
+                </View>
+              </Pressable>
 
               <View style={styles.searchInputBox}>
                 <Search size={17} color={TEXT_MUTED} style={styles.searchLeadIcon} />
@@ -770,11 +769,12 @@ export default function LocationSelectScreen() {
                     testID="location-search-clear"
                     onPress={() => handleQueryChange('')}
                     hitSlop={8}
-                    style={styles.iconActionBtn}
                     accessibilityRole="button"
                     accessibilityLabel="Clear search"
                   >
-                    <X size={16} color={TEXT_MUTED} />
+                    <View style={styles.iconActionBtn}>
+                      <X size={16} color={TEXT_MUTED} />
+                    </View>
                   </Pressable>
                 ) : (
                   <View style={styles.micTrailingGroup}>
@@ -783,11 +783,12 @@ export default function LocationSelectScreen() {
                       testID="location-voice-btn"
                       onPress={handleVoiceOrFocusSearch}
                       hitSlop={8}
-                      style={styles.iconActionBtn}
                       accessibilityRole="button"
                       accessibilityLabel="Voice search"
                     >
-                      <Ionicons name="mic-outline" size={18} color="#475569" />
+                      <View style={styles.iconActionBtn}>
+                        <Ionicons name="mic-outline" size={18} color="#475569" />
+                      </View>
                     </Pressable>
                   </View>
                 )}
@@ -840,26 +841,26 @@ export default function LocationSelectScreen() {
                     </View>
                   ) : searchResults.length > 0 ? (
                     searchResults.map((item, idx) => (
-                      <TouchableOpacity
+                      <Pressable
                         key={`${item.placeId || item.address.formattedAddress}-${idx}`}
                         testID={`location-result-${idx}`}
-                        activeOpacity={0.78}
-                        style={styles.dropdownItem}
                         onPress={() => void handleSelectLocation(item)}
                         accessibilityRole="button"
                       >
-                        <View style={styles.dropdownPinCircle}>
-                          <MapPin size={15} color={PRIMARY_BLUE} />
+                        <View style={styles.dropdownItem}>
+                          <View style={styles.dropdownPinCircle}>
+                            <MapPin size={15} color={PRIMARY_BLUE} />
+                          </View>
+                          <View style={styles.dropdownTextCol}>
+                            <Text style={styles.dropdownItemTitle} numberOfLines={1}>
+                              {item.address.shortAddress || item.address.area}
+                            </Text>
+                            <Text style={styles.dropdownItemSub} numberOfLines={1}>
+                              {item.address.fullAddress || item.address.formattedAddress}
+                            </Text>
+                          </View>
                         </View>
-                        <View style={styles.dropdownTextCol}>
-                          <Text style={styles.dropdownItemTitle} numberOfLines={1}>
-                            {item.address.shortAddress || item.address.area}
-                          </Text>
-                          <Text style={styles.dropdownItemSub} numberOfLines={1}>
-                            {item.address.fullAddress || item.address.formattedAddress}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
+                      </Pressable>
                     ))
                   ) : (
                     <View style={styles.dropdownStateRow}>
@@ -874,25 +875,26 @@ export default function LocationSelectScreen() {
                       <>
                         <Text style={styles.dropdownSectionLabel}>SAVED ADDRESSES</Text>
                         {savedAddresses.slice(0, 3).map((addr) => (
-                          <TouchableOpacity
+                          <Pressable
                             key={addr.id}
-                            activeOpacity={0.78}
-                            style={styles.dropdownItem}
                             onPress={() => void handleSelectSavedAddress(addr)}
+                            accessibilityRole="button"
                           >
-                            <View style={styles.dropdownPinCircle}>
-                              <Ionicons name="bookmark-outline" size={14} color={PRIMARY_BLUE} />
+                            <View style={styles.dropdownItem}>
+                              <View style={styles.dropdownPinCircle}>
+                                <Ionicons name="bookmark-outline" size={14} color={PRIMARY_BLUE} />
+                              </View>
+                              <View style={styles.dropdownTextCol}>
+                                <Text style={styles.dropdownItemTitle} numberOfLines={1}>
+                                  {addr.title || 'Saved'}
+                                </Text>
+                                <Text style={styles.dropdownItemSub} numberOfLines={1}>
+                                  {addr.addressLine}, {addr.city}{' '}
+                                  {addr.pincode ? `(${addr.pincode})` : ''}
+                                </Text>
+                              </View>
                             </View>
-                            <View style={styles.dropdownTextCol}>
-                              <Text style={styles.dropdownItemTitle} numberOfLines={1}>
-                                {addr.title || 'Saved'}
-                              </Text>
-                              <Text style={styles.dropdownItemSub} numberOfLines={1}>
-                                {addr.addressLine}, {addr.city}{' '}
-                                {addr.pincode ? `(${addr.pincode})` : ''}
-                              </Text>
-                            </View>
-                          </TouchableOpacity>
+                          </Pressable>
                         ))}
                       </>
                     ) : null}
@@ -903,25 +905,26 @@ export default function LocationSelectScreen() {
                         p.name
                       )
                     ).map((preset) => (
-                      <TouchableOpacity
+                      <Pressable
                         key={preset.name}
                         testID={`location-preset-${preset.pincode}`}
-                        activeOpacity={0.78}
-                        style={styles.dropdownItem}
                         onPress={() => void handleSelectPreset(preset)}
+                        accessibilityRole="button"
                       >
-                        <View style={styles.dropdownPinCircle}>
-                          <MapPin size={15} color={PRIMARY_BLUE} />
+                        <View style={styles.dropdownItem}>
+                          <View style={styles.dropdownPinCircle}>
+                            <MapPin size={15} color={PRIMARY_BLUE} />
+                          </View>
+                          <View style={styles.dropdownTextCol}>
+                            <Text style={styles.dropdownItemTitle} numberOfLines={1}>
+                              {preset.name}
+                            </Text>
+                            <Text style={styles.dropdownItemSub} numberOfLines={1}>
+                              {preset.city} • {preset.pincode}
+                            </Text>
+                          </View>
                         </View>
-                        <View style={styles.dropdownTextCol}>
-                          <Text style={styles.dropdownItemTitle} numberOfLines={1}>
-                            {preset.name}
-                          </Text>
-                          <Text style={styles.dropdownItemSub} numberOfLines={1}>
-                            {preset.city} • {preset.pincode}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
+                      </Pressable>
                     ))}
                   </>
                 )}
@@ -932,74 +935,78 @@ export default function LocationSelectScreen() {
 
         {/* Tap backdrop inside map to dismiss search suggestions cleanly */}
         {isSearchFocused ? (
-          <Pressable
-            style={styles.mapFocusDismissBackdrop}
-            onPress={() => {
-              Keyboard.dismiss();
-              setIsSearchFocused(false);
-            }}
-          />
+          <View style={styles.mapFocusDismissBackdrop}>
+            <Pressable
+              onPress={() => {
+                Keyboard.dismiss();
+                setIsSearchFocused(false);
+              }}
+            >
+              <View style={styles.backdropFill} />
+            </Pressable>
+          </View>
         ) : null}
 
         {/* ─── FLOATING RIGHT MAP CONTROLS (Current Location + Zoom +/-) ─── */}
         <View style={styles.mapRightControls}>
           <View style={styles.currentLocationRow}>
-            <TouchableOpacity
+            <Pressable
               testID="location-current-pill"
-              activeOpacity={0.82}
-              style={styles.currentLocPill}
               onPress={() => void handleUseCurrentLocation()}
               disabled={detectingGps}
               accessibilityRole="button"
               accessibilityLabel="Use current location"
             >
-              <Text style={styles.currentLocPillText}>Current Location</Text>
-            </TouchableOpacity>
+              <View style={styles.currentLocPill}>
+                <Text style={styles.currentLocPillText}>Current Location</Text>
+              </View>
+            </Pressable>
 
-            <TouchableOpacity
+            <Pressable
               testID="location-current-icon-btn"
-              activeOpacity={0.82}
-              style={styles.squareMapBtn}
               onPress={() => void handleUseCurrentLocation()}
               disabled={detectingGps}
               accessibilityRole="button"
               accessibilityLabel="Center on current GPS location"
             >
-              {detectingGps ? (
-                <ActivityIndicator size="small" color={PRIMARY_BLUE} />
-              ) : (
-                <CrosshairIcon color={TEXT_DARK} />
-              )}
-            </TouchableOpacity>
+              <View style={styles.squareMapBtn}>
+                {detectingGps ? (
+                  <ActivityIndicator size="small" color={PRIMARY_BLUE} />
+                ) : (
+                  <CrosshairIcon color={TEXT_DARK} />
+                )}
+              </View>
+            </Pressable>
           </View>
 
           <View style={styles.zoomCard}>
-            <TouchableOpacity
+            <Pressable
               testID="location-zoom-in"
-              activeOpacity={0.75}
-              style={styles.zoomBtn}
               onPress={() => mapRef.current?.zoomIn()}
               accessibilityRole="button"
               accessibilityLabel="Zoom in"
             >
-              <Ionicons name="add" size={20} color={TEXT_DARK} />
-            </TouchableOpacity>
+              <View style={styles.zoomBtn}>
+                <Ionicons name="add" size={20} color={TEXT_DARK} />
+              </View>
+            </Pressable>
             <View style={styles.zoomDivider} />
-            <TouchableOpacity
+            <Pressable
               testID="location-zoom-out"
-              activeOpacity={0.75}
-              style={styles.zoomBtn}
               onPress={() => mapRef.current?.zoomOut()}
               accessibilityRole="button"
               accessibilityLabel="Zoom out"
             >
-              <Ionicons name="remove" size={20} color={TEXT_DARK} />
-            </TouchableOpacity>
+              <View style={styles.zoomBtn}>
+                <Ionicons name="remove" size={20} color={TEXT_DARK} />
+              </View>
+            </Pressable>
           </View>
         </View>
       </View>
 
-      {/* ─── ROUNDED BOTTOM SHEET: SELECT DELIVERY LOCATION ─── */}
+      {/* ─── ROUNDED BOTTOM SHEET: SELECT DELIVERY LOCATION (hidden while top search is open so keyboard never pushes sheet into dropdown) ─── */}
+      {!isSearchFocused ? (
       <View
         testID="location-bottom-sheet"
         style={[
@@ -1055,23 +1062,23 @@ export default function LocationSelectScreen() {
         </View>
 
         {/* Resolved Street / Area / City / State / PIN + Inline Edit Pencil */}
-        <TouchableOpacity
+        <Pressable
           testID="location-resolved-address"
-          activeOpacity={0.78}
-          style={styles.addressRow}
           onPress={() => {
             setIsSearchFocused(true);
-            searchInputRef.current?.focus();
+            setTimeout(() => searchInputRef.current?.focus(), 60);
           }}
           accessibilityRole="button"
           accessibilityLabel={`Selected address: ${displayFullAddress}. Tap to search or edit.`}
         >
-          <Text style={styles.addressText} numberOfLines={2}>
-            {isReverseGeocoding ? 'Locating street address...' : displayFullAddress}
-            {'\u00A0\u00A0'}
-            <Ionicons name="pencil" size={13.5} color="#64748B" />
-          </Text>
-        </TouchableOpacity>
+          <View style={styles.addressRow}>
+            <Text style={styles.addressText} numberOfLines={2}>
+              {isReverseGeocoding ? 'Locating street address...' : displayFullAddress}
+              {'\u00A0\u00A0'}
+              <Ionicons name="pencil" size={13.5} color="#64748B" />
+            </Text>
+          </View>
+        </Pressable>
 
         {/* Optional Doorstep Input */}
         <TextInput
@@ -1089,50 +1096,53 @@ export default function LocationSelectScreen() {
           {ADDRESS_TAGS.map((tag) => {
             const active = addressTag === tag.key;
             return (
-              <TouchableOpacity
+              <Pressable
                 key={tag.key}
                 testID={`location-tag-${tag.key.toLowerCase()}`}
-                activeOpacity={0.8}
-                style={[styles.tagChip, active && styles.tagChipActive]}
                 onPress={() => setAddressTag(tag.key)}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
                 accessibilityLabel={`${tag.label} address tag`}
               >
-                <Text style={[styles.tagChipText, active && styles.tagChipTextActive]}>
-                  {tag.label} {tag.emoji}
-                </Text>
-              </TouchableOpacity>
+                <View style={[styles.tagChip, active && styles.tagChipActive]}>
+                  <Text style={[styles.tagChipText, active && styles.tagChipTextActive]}>
+                    {tag.label} {tag.emoji}
+                  </Text>
+                </View>
+              </Pressable>
             );
           })}
         </View>
 
         {/* Primary Two-Line Confirm CTA */}
-        <TouchableOpacity
+        <Pressable
           testID="location-confirm-btn"
-          activeOpacity={0.88}
-          style={[
-            styles.confirmBtn,
-            serviceStatus === 'unserviceable' && styles.confirmBtnUnserviceable,
-            isCtaDisabled && styles.confirmBtnDisabled,
-          ]}
           onPress={() => void handleConfirmLocation()}
           disabled={isCtaDisabled}
           accessibilityRole="button"
           accessibilityLabel="Confirm Location, Proceed to choose delivery slot"
         >
-          {confirming ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <>
-              <Text style={styles.confirmBtnTitle}>Confirm Location</Text>
-              <Text style={styles.confirmBtnSub}>
-                Proceed to choose delivery slot
-              </Text>
-            </>
-          )}
-        </TouchableOpacity>
+          <View
+            style={[
+              styles.confirmBtn,
+              serviceStatus === 'unserviceable' && styles.confirmBtnUnserviceable,
+              isCtaDisabled && styles.confirmBtnDisabled,
+            ]}
+          >
+            {confirming ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <>
+                <Text style={styles.confirmBtnTitle}>Confirm Location</Text>
+                <Text style={styles.confirmBtnSub}>
+                  Proceed to choose delivery slot
+                </Text>
+              </>
+            )}
+          </View>
+        </Pressable>
       </View>
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
@@ -1343,6 +1353,10 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     zIndex: 20,
     backgroundColor: 'transparent',
+  },
+  backdropFill: {
+    width: '100%',
+    height: '100%',
   },
   mapRightControls: {
     position: 'absolute',

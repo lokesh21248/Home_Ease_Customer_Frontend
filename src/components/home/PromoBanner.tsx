@@ -2,9 +2,9 @@ import React, { useCallback, useState } from 'react';
 import {
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Pressable,
   ScrollView,
   StyleSheet,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -69,26 +69,28 @@ export function PromoBanner({ banners = [], onPress }: PromoBannerProps) {
             key={banner.bannerId || `banner-${idx}`}
             style={[styles.slideWrap, { width: screenWidth, height: bannerHeight }]}
           >
-            <TouchableOpacity
-              activeOpacity={0.92}
-              style={[
-                styles.bannerCard,
-                {
-                  width: bannerWidth,
-                  height: bannerHeight,
-                },
-              ]}
+            <Pressable
               onPress={() => onPress?.(banner.targetId, banner.title)}
               accessibilityRole="button"
               accessibilityLabel={banner.title || 'Promotional Banner'}
             >
-              <Image
-                source={{ uri: banner.imageUrl }}
-                style={{ width: bannerWidth, height: bannerHeight }}
-                contentFit="cover"
-                transition={180}
-              />
-            </TouchableOpacity>
+              <View
+                style={[
+                  styles.bannerCard,
+                  {
+                    width: bannerWidth,
+                    height: bannerHeight,
+                  },
+                ]}
+              >
+                <Image
+                  source={{ uri: banner.imageUrl }}
+                  style={{ width: bannerWidth, height: bannerHeight }}
+                  contentFit="cover"
+                  transition={180}
+                />
+              </View>
+            </Pressable>
           </View>
         ))}
       </ScrollView>

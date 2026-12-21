@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import {
   Platform,
+  Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -103,81 +103,83 @@ export function HomeHeroSection({
       ]}
     >
       <View style={styles.topBar}>
-        <TouchableOpacity
-          testID="home-location-selector"
-          activeOpacity={0.82}
-          style={styles.locationContainer}
-          onPress={handleLocation}
-          accessibilityRole="button"
-          accessibilityLabel={`${areaTitle}, ${locationSubtitle}`}
-        >
-          <View style={[styles.locationPinBox, isCompact && styles.locationPinBoxCompact]}>
-            <Ionicons name="location-sharp" size={18} color="#FFFFFF" />
-          </View>
+        <View style={styles.locationFlexSlot}>
+          <Pressable
+            testID="home-location-selector"
+            onPress={handleLocation}
+            accessibilityRole="button"
+            accessibilityLabel={`${areaTitle}, ${locationSubtitle}`}
+          >
+            <View style={styles.locationContainer}>
+              <View style={[styles.locationPinBox, isCompact && styles.locationPinBoxCompact]}>
+                <Ionicons name="location-sharp" size={18} color="#FFFFFF" />
+              </View>
 
-          <View style={styles.locationTextCol}>
-            <View style={styles.locationTitleRow}>
-              <Text
-                style={[styles.locationTitle, isCompact && styles.locationTitleCompact]}
-                numberOfLines={1}
-                ellipsizeMode="tail"
-              >
-                {areaTitle}
-              </Text>
-              <Ionicons
-                name="chevron-down"
-                size={14}
-                color="#FFFFFF"
-                style={styles.chevronIcon}
-              />
+              <View style={styles.locationTextCol}>
+                <View style={styles.locationTitleRow}>
+                  <Text
+                    style={[styles.locationTitle, isCompact && styles.locationTitleCompact]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    {areaTitle}
+                  </Text>
+                  <Ionicons
+                    name="chevron-down"
+                    size={14}
+                    color="#FFFFFF"
+                    style={styles.chevronIcon}
+                  />
+                </View>
+                <Text
+                  style={[styles.locationSub, isCompact && styles.locationSubCompact]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {locationSubtitle}
+                </Text>
+              </View>
             </View>
-            <Text
-              style={[styles.locationSub, isCompact && styles.locationSubCompact]}
-              numberOfLines={1}
-              ellipsizeMode="tail"
-            >
-              {locationSubtitle}
-            </Text>
-          </View>
-        </TouchableOpacity>
+          </Pressable>
+        </View>
 
         <View style={styles.rightActionsRow}>
-          <TouchableOpacity
+          <Pressable
             testID="home-language-toggle"
-            activeOpacity={0.82}
-            style={[styles.langPill, isCompact && styles.langPillCompact]}
             onPress={() => void toggleLanguage()}
-            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+            hitSlop={4}
             accessibilityRole="button"
             accessibilityLabel="Switch language between English and Telugu"
           >
-            <Text style={[styles.langText, language === 'en' && styles.langActive]}>
-              EN
-            </Text>
-            <Text style={styles.langSep}>|</Text>
-            <Text style={[styles.langText, language === 'te' && styles.langActive]}>
-              తె
-            </Text>
-          </TouchableOpacity>
+            <View style={[styles.langPill, isCompact && styles.langPillCompact]}>
+              <Text style={[styles.langText, language === 'en' && styles.langActive]}>
+                EN
+              </Text>
+              <Text style={styles.langSep}>|</Text>
+              <Text style={[styles.langText, language === 'te' && styles.langActive]}>
+                తె
+              </Text>
+            </View>
+          </Pressable>
 
-          <TouchableOpacity
+          <Pressable
             testID="home-notifications-button"
-            activeOpacity={0.82}
-            style={[styles.bellButton, isCompact && styles.bellButtonCompact]}
             onPress={handleNotification}
-            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+            hitSlop={4}
             accessibilityRole="button"
             accessibilityLabel={`Notifications${unreadCount ? `, ${unreadCount} active` : ''}`}
           >
-            <Ionicons name="notifications-outline" size={19} color="#FFFFFF" />
-            {unreadCount != null && unreadCount > 0 ? (
-              <View style={styles.bellBadge}>
-                <Text style={styles.bellBadgeText}>
-                  {unreadCount > 9 ? '9+' : unreadCount}
-                </Text>
-              </View>
-            ) : null}
-          </TouchableOpacity>
+            <View style={[styles.bellButton, isCompact && styles.bellButtonCompact]}>
+              <Ionicons name="notifications-outline" size={19} color="#FFFFFF" />
+              {unreadCount != null && unreadCount > 0 ? (
+                <View style={styles.bellBadge}>
+                  <Text style={styles.bellBadgeText}>
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          </Pressable>
         </View>
       </View>
     </View>
@@ -197,11 +199,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 8,
   },
+  locationFlexSlot: {
+    flex: 1,
+    minWidth: 0,
+  },
   locationContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
-    minWidth: 0,
+    width: '100%',
   },
   pressed: {
     opacity: 0.85,

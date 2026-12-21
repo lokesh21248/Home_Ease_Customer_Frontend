@@ -1,9 +1,9 @@
 import React from 'react';
 import {
   Platform,
+  Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -126,35 +126,35 @@ export function BottomNavigation({
 
           return (
             <View key={item.key} style={styles.navItemCell}>
-              <TouchableOpacity
+              <Pressable
                 testID={`bottom-tab-${item.key}`}
-                activeOpacity={0.78}
-                style={styles.navItemTouch}
                 onPress={() => handlePress(item)}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: isActive }}
                 accessibilityLabel={item.label}
               >
-                <View style={styles.indicatorSlot}>
-                  {isActive ? <View style={styles.activeIndicator} /> : null}
-                </View>
+                <View style={styles.navItemTouch}>
+                  <View style={styles.indicatorSlot}>
+                    {isActive ? <View style={styles.activeIndicator} /> : null}
+                  </View>
 
-                <View style={styles.iconContainer}>
-                  {item.icon(color, isActive)}
-                </View>
+                  <View style={styles.iconContainer}>
+                    {item.icon(color, isActive)}
+                  </View>
 
-                <Text
-                  style={[
-                    styles.label,
-                    isActive ? styles.labelActive : styles.labelInactive,
-                  ]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                >
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
+                  <Text
+                    style={[
+                      styles.label,
+                      isActive ? styles.labelActive : styles.labelInactive,
+                    ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.8}
+                  >
+                    {item.label}
+                  </Text>
+                </View>
+              </Pressable>
             </View>
           );
         })}
@@ -181,7 +181,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   navItemTouch: {
-    flex: 1,
+    height: 58,
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',

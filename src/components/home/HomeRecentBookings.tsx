@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useMyBookings } from '../../hooks/useMyBookings';
@@ -30,14 +30,13 @@ export function HomeRecentBookings() {
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <Text style={styles.sectionTitle}>{t('recentlyBookedTitle')}</Text>
-        <TouchableOpacity
-          activeOpacity={0.78}
+        <Pressable
           onPress={() => router.push('/(tabs)/bookings')}
           accessibilityRole="button"
           accessibilityLabel="View all bookings"
         >
           <Text style={styles.viewAllText}>{t('viewAll')} →</Text>
-        </TouchableOpacity>
+        </Pressable>
       </View>
 
       <ScrollView
@@ -54,14 +53,13 @@ export function HomeRecentBookings() {
             item.status === 'IN_PROGRESS';
 
           return (
-            <TouchableOpacity
+            <Pressable
               key={item.bookingId}
-              activeOpacity={0.88}
-              style={styles.card}
               onPress={() => handleBookingPress(item)}
               accessibilityRole="button"
               accessibilityLabel={`${item.serviceName}, Status: ${item.status}`}
             >
+              <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <View style={styles.iconCircle}>
                   <Ionicons
@@ -105,7 +103,8 @@ export function HomeRecentBookings() {
                   {isOngoing ? 'Track Live →' : 'Rebook →'}
                 </Text>
               </View>
-            </TouchableOpacity>
+              </View>
+            </Pressable>
           );
         })}
       </ScrollView>

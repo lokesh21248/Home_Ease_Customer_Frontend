@@ -5,7 +5,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -167,77 +166,70 @@ function ServiceGridCard({
     >
       <View style={[styles.cardInner, isCompactCard && styles.cardInnerCompact]}>
         <Pressable
-          style={styles.cardMainTap}
           onPressIn={handleCardPressIn}
           onPressOut={handleCardPressOut}
           onPress={() => onPress(service)}
           accessibilityRole="button"
           accessibilityLabel={`${service.name}, ${priceLabel}`}
         >
-          <View style={[styles.imageContainer, { height: imageSize }]}>
-            {hasRemoteImage ? (
-              <Image
-                source={{ uri: service.imageUrl }}
-                style={{ width: '100%', height: imageSize }}
-                contentFit="cover"
-                transition={150}
-                onError={() => setImgFailed(true)}
-              />
-            ) : (
-              <View style={[styles.iconFallback, { height: imageSize }]}>
-                <Ionicons
-                  name={getServiceTradeIcon(service.name)}
-                  size={26}
-                  color={BRAND_BLUE_COMPAT}
+          <View style={styles.cardMainTap}>
+            <View style={[styles.imageContainer, { height: imageSize }]}>
+              {hasRemoteImage ? (
+                <Image
+                  source={{ uri: service.imageUrl }}
+                  style={{ width: '100%', height: imageSize }}
+                  contentFit="cover"
+                  transition={150}
+                  onError={() => setImgFailed(true)}
                 />
-              </View>
-            )}
-          </View>
+              ) : (
+                <View style={[styles.iconFallback, { height: imageSize }]}>
+                  <Ionicons
+                    name={getServiceTradeIcon(service.name)}
+                    size={26}
+                    color={BRAND_BLUE_COMPAT}
+                  />
+                </View>
+              )}
+            </View>
 
-          <View style={[styles.titleWrapper, { height: titleHeight }]}>
-            <Text
-              style={[styles.serviceName, isCompactCard && styles.serviceNameCompact]}
-              numberOfLines={2}
-              ellipsizeMode="tail"
-              allowFontScaling
-            >
-              {service.name}
-            </Text>
+            <View style={[styles.titleWrapper, { height: titleHeight }]}>
+              <Text
+                style={[styles.serviceName, isCompactCard && styles.serviceNameCompact]}
+                numberOfLines={2}
+                ellipsizeMode="tail"
+                allowFontScaling
+              >
+                {service.name}
+              </Text>
+            </View>
           </View>
         </Pressable>
 
         <View style={styles.bottomActionRow}>
-          <Pressable
-            style={styles.priceTapArea}
-            onPressIn={handleCardPressIn}
-            onPressOut={handleCardPressOut}
-            onPress={() => onPress(service)}
-          >
-            <Text
-              testID={`service-price-${service.serviceId}`}
-              style={[styles.priceCurrent, isCompactCard && styles.priceCurrentCompact]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.75}
-              allowFontScaling
+          <View style={styles.priceTapArea}>
+            <Pressable
+              onPressIn={handleCardPressIn}
+              onPressOut={handleCardPressOut}
+              onPress={() => onPress(service)}
             >
-              {numericPrice}
-              {isHourly ? <Text style={styles.priceUnit}>/hr</Text> : null}
-            </Text>
-          </Pressable>
+              <Text
+                testID={`service-price-${service.serviceId}`}
+                style={[styles.priceCurrent, isCompactCard && styles.priceCurrentCompact]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+                allowFontScaling
+              >
+                {numericPrice}
+                {isHourly ? <Text style={styles.priceUnit}>/hr</Text> : null}
+              </Text>
+            </Pressable>
+          </View>
 
           <Animated.View style={{ transform: [{ scale: addScale }] }}>
             <Pressable
               testID={`service-add-${service.serviceId}`}
-              style={[
-                styles.plusCircle,
-                {
-                  width: addBtnSize,
-                  height: addBtnSize,
-                  borderRadius: addBtnSize / 2,
-                },
-                inCart && styles.plusCircleActive,
-              ]}
               onPress={handleAddPress}
               hitSlop={8}
               accessibilityRole="button"
@@ -247,11 +239,23 @@ function ServiceGridCard({
                   : `${t('addToCart')}: ${service.name}`
               }
             >
-              <Ionicons
-                name={inCart ? 'checkmark' : 'add'}
-                size={isCompactCard ? 15 : 16}
-                color={CARD_WHITE}
-              />
+              <View
+                style={[
+                  styles.plusCircle,
+                  {
+                    width: addBtnSize,
+                    height: addBtnSize,
+                    borderRadius: addBtnSize / 2,
+                  },
+                  inCart && styles.plusCircleActive,
+                ]}
+              >
+                <Ionicons
+                  name={inCart ? 'checkmark' : 'add'}
+                  size={isCompactCard ? 15 : 16}
+                  color={CARD_WHITE}
+                />
+              </View>
             </Pressable>
           </Animated.View>
         </View>
@@ -406,16 +410,16 @@ export function ExploreServicesGrid({
           {t('exploreServicesTitle')}
         </Text>
 
-        <TouchableOpacity
-          activeOpacity={0.78}
-          style={styles.viewAllButton}
+        <Pressable
           onPress={handleViewAll}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="View all explore services"
         >
-          <Text style={styles.viewAllText}>{t('viewAll')} →</Text>
-        </TouchableOpacity>
+          <View style={styles.viewAllButton}>
+            <Text style={styles.viewAllText}>{t('viewAll')} →</Text>
+          </View>
+        </Pressable>
       </View>
 
       <View style={styles.gridOuter}>
@@ -427,8 +431,10 @@ export function ExploreServicesGrid({
             <Text style={styles.errorTitle}>{t('unableToLoadServices')}</Text>
             <Text style={styles.stateText}>{t('apiErrorSubtitle')}</Text>
             {onRetry ? (
-              <Pressable style={styles.retryButton} onPress={onRetry}>
-                <Text style={styles.retryText}>{t('retry')}</Text>
+              <Pressable onPress={onRetry}>
+                <View style={styles.retryButton}>
+                  <Text style={styles.retryText}>{t('retry')}</Text>
+                </View>
               </Pressable>
             ) : null}
           </View>
@@ -439,14 +445,17 @@ export function ExploreServicesGrid({
             <Text style={styles.stateText}>{t('pincodeUnavailableSub')}</Text>
             <View style={styles.stateActionsRow}>
               <Pressable
-                style={styles.retryButton}
                 onPress={onChangeLocation || (() => router.push('/location/select'))}
               >
-                <Text style={styles.retryText}>{t('changeLocation')}</Text>
+                <View style={styles.retryButton}>
+                  <Text style={styles.retryText}>{t('changeLocation')}</Text>
+                </View>
               </Pressable>
               {onRetry ? (
-                <Pressable style={styles.secondaryButton} onPress={onRetry}>
-                  <Text style={styles.secondaryButtonText}>{t('retry')}</Text>
+                <Pressable onPress={onRetry}>
+                  <View style={styles.secondaryButton}>
+                    <Text style={styles.secondaryButtonText}>{t('retry')}</Text>
+                  </View>
                 </Pressable>
               ) : null}
             </View>
@@ -457,8 +466,10 @@ export function ExploreServicesGrid({
             <Text style={styles.stateTitle}>{t('noServicesFound')}</Text>
             <Text style={styles.stateText}>{t('servicesSubtitle')}</Text>
             {onRetry ? (
-              <Pressable style={styles.retryButton} onPress={onRetry}>
-                <Text style={styles.retryText}>{t('retry')}</Text>
+              <Pressable onPress={onRetry}>
+                <View style={styles.retryButton}>
+                  <Text style={styles.retryText}>{t('retry')}</Text>
+                </View>
               </Pressable>
             ) : null}
           </View>

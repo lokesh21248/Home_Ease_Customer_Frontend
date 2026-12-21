@@ -61,6 +61,7 @@ test('AWS backend URLs remain unchanged without Railway migration', () => {
 
 test('Home components never pass function style={({ pressed }) => ...} props dropped by NativeWind on Android', () => {
   const files = [
+    'app/location/select.tsx',
     'src/components/home/HomeScreen.tsx',
     'src/components/home/HomeHeroSection.tsx',
     'src/components/home/PromoBanner.tsx',
@@ -74,9 +75,9 @@ test('Home components never pass function style={({ pressed }) => ...} props dro
   for (const rel of files) {
     const src = readRel(rel);
     assert.equal(
-      /style=\{\(\s*\{\s*pressed/.test(src),
+      /<(Pressable|TouchableOpacity)\b[^>]*\bstyle=/.test(src),
       false,
-      `${rel} must use static object/array styles rather than Pressable render-function styles under NativeWind`
+      `${rel} must place layout/visual styles on inner <View> containers so NativeWind CssInterop on RN 0.88 Android never strips button styles`
     );
   }
 });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Image } from 'expo-image';
 import { Crown } from 'lucide-react-native';
 import { router } from 'expo-router';
@@ -37,13 +37,12 @@ export function HomeEasePassBanner({
 
   return (
     <View style={styles.wrapper}>
-      <TouchableOpacity
-        activeOpacity={0.9}
-        style={styles.bannerContainer}
+      <Pressable
         onPress={handleBannerPress}
         accessibilityRole="button"
         accessibilityLabel={`${headlinePrimary} ${headlineHighlight}`}
       >
+        <View style={styles.bannerContainer}>
         <View style={styles.bannerSurface}>
           <View style={styles.leftCol}>
             <View style={styles.pillBadge}>
@@ -73,7 +72,8 @@ export function HomeEasePassBanner({
             )}
           </View>
         </View>
-      </TouchableOpacity>
+        </View>
+      </Pressable>
     </View>
   );
 }
