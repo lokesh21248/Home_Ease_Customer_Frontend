@@ -1,19 +1,33 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { Crown } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { Typography } from '../../constants/theme';
 
 interface HomeEasePassBannerProps {
+  visible?: boolean;
+  headlinePrimary?: string;
+  headlineHighlight?: string;
+  imageUrl?: string;
   onPress?: () => void;
 }
 
-export function HomeEasePassBanner({ onPress }: HomeEasePassBannerProps) {
-  const [activeDot, setActiveDot] = useState(0);
+const PRIMARY_BLUE = '#075EE7';
+const FONT = Typography.fontFamily;
+
+export function HomeEasePassBanner({
+  visible = true,
+  headlinePrimary = 'Save More on',
+  headlineHighlight = 'HomeEase Pass',
+  imageUrl,
+  onPress,
+}: HomeEasePassBannerProps) {
+  if (!visible) {
+    return null;
+  }
 
   const handleBannerPress = () => {
-    setActiveDot((prev) => (prev + 1) % 3);
     if (onPress) {
       onPress();
     } else {
@@ -23,54 +37,42 @@ export function HomeEasePassBanner({ onPress }: HomeEasePassBannerProps) {
 
   return (
     <View style={styles.wrapper}>
-      {/* 1. Main Pass Card Container */}
-      <View style={styles.bannerContainer}>
-        <Pressable
-          style={styles.pressable}
-          onPress={handleBannerPress}
-          accessibilityRole="button"
-          accessibilityLabel="HomeEase Pass: Buy One Pass Three Visits FREE"
-        >
-          <LinearGradient
-            colors={['#004BE4', '#0062F5', '#0870FF']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0.9 }}
-            style={styles.bannerGradient}
-          >
-            {/* Left Text Column */}
-            <View style={styles.leftCol}>
-              {/* White Pill Badge with Crown Emblem */}
-              <View style={styles.pillBadge}>
-                <Crown size={13} color="#0052FF" strokeWidth={2.4} style={{ marginRight: 4 }} />
-                <Text style={styles.pillText}>HomeEase Pass</Text>
-              </View>
-
-              {/* Bold Headline with "Three Visits FREE" highlighted in golden yellow */}
-              <Text style={styles.headline}>
-                Buy One Pass{'\n'}
-                Three Visits <Text style={styles.headlineHighlight}>FREE</Text>
-              </Text>
+      <Pressable
+        style={({ pressed }) => [styles.bannerContainer, pressed && { opacity: 0.92 }]}
+        onPress={handleBannerPress}
+        accessibilityRole="button"
+        accessibilityLabel={`${headlinePrimary} ${headlineHighlight}`}
+      >
+        <View style={styles.bannerSurface}>
+          <View style={styles.leftCol}>
+            <View style={styles.pillBadge}>
+              <Crown size={13} color={PRIMARY_BLUE} strokeWidth={2.4} style={{ marginRight: 4 }} />
+              <Text style={styles.pillText}>HomeEase Pass</Text>
             </View>
 
-            {/* Right Graphical Overlapping Passes */}
-            <View style={styles.rightGraphicsCol}>
+            <Text style={styles.headline}>
+              {headlinePrimary}
+              {'\n'}
+              <Text style={styles.headlineHighlight}>{headlineHighlight}</Text>
+            </Text>
+          </View>
+
+          <View style={styles.rightGraphicsCol}>
+            {imageUrl ? (
               <Image
-                source={require('../../../assets/images/pass_graphic.png')}
+                source={{ uri: imageUrl }}
                 style={styles.passImage}
                 contentFit="contain"
                 transition={150}
               />
-            </View>
-          </LinearGradient>
-        </Pressable>
-      </View>
-
-      {/* 2. Three Circular/Oval Pagination Dots */}
-      <View style={styles.paginationRow}>
-        <View style={[styles.dot, activeDot === 0 && styles.activeDot]} />
-        <View style={[styles.dot, activeDot === 1 && styles.activeDot]} />
-        <View style={[styles.dot, activeDot === 2 && styles.activeDot]} />
-      </View>
+            ) : (
+              <View style={styles.passVectorCard}>
+                <Crown size={32} color="#FACC15" strokeWidth={2.2} />
+              </View>
+            )}
+          </View>
+        </View>
+      </Pressable>
     </View>
   );
 }
@@ -81,35 +83,27 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   bannerContainer: {
-    borderRadius: 20,
+    borderRadius: 18,
     overflow: 'hidden',
-    elevation: 4,
-    shadowColor: '#0047FF',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.16,
-    shadowRadius: 8,
-    backgroundColor: '#004BE4',
+    backgroundColor: PRIMARY_BLUE,
   },
-  pressable: {
-    width: '100%',
-  },
-  bannerGradient: {
+  bannerSurface: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingLeft: 18,
-    paddingRight: 10,
+    paddingLeft: 16,
+    paddingRight: 12,
     paddingVertical: 14,
-    minHeight: 114,
+    minHeight: 108,
   },
   leftCol: {
     flex: 1,
-    paddingRight: 6,
+    paddingRight: 8,
     justifyContent: 'center',
   },
   pillBadge: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 12,
     paddingHorizontal: 9,
     paddingVertical: 3.5,
     flexDirection: 'row',
@@ -118,25 +112,24 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   pillText: {
+    fontFamily: FONT.extraBold,
     fontSize: 11,
-    fontWeight: '800',
-    color: '#0052FF',
-    letterSpacing: -0.1,
+    color: PRIMARY_BLUE,
   },
   headline: {
-    fontSize: 19,
-    fontWeight: '900',
+    fontFamily: FONT.extraBold,
+    fontSize: 18,
     color: '#FFFFFF',
-    lineHeight: 24,
+    lineHeight: 23,
     letterSpacing: -0.3,
   },
   headlineHighlight: {
-    color: '#FACC15', // Vibrant golden yellow matching master design
-    fontWeight: '900',
+    fontFamily: FONT.extraBold,
+    color: '#FACC15',
   },
   rightGraphicsCol: {
-    width: 150,
-    height: 98,
+    width: 120,
+    height: 88,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -144,23 +137,14 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
-  paginationRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
+  passVectorCard: {
+    width: 72,
+    height: 72,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.28)',
     alignItems: 'center',
-    gap: 7,
-    marginTop: 10,
-    marginBottom: 6,
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#CBD5E1',
-  },
-  activeDot: {
-    width: 18,
-    borderRadius: 3,
-    backgroundColor: '#0052FF',
+    justifyContent: 'center',
   },
 });

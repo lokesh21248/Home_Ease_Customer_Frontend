@@ -5,23 +5,29 @@ import { LayoutGrid, Calendar, Heart, User } from 'lucide-react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useLanguage } from '../../i18n';
+import { Typography } from '../../constants/theme';
 
 export type TabKey = 'index' | 'categories' | 'bookings' | 'wishlist' | 'profile';
 
 interface NavItemConfig {
   key: TabKey;
   label: string;
-  icon: (color: string) => React.ReactNode;
+  icon: (color: string, active: boolean) => React.ReactNode;
   route: string;
 }
 
 interface BottomNavigationProps {
   activeTab?: TabKey;
   onTabPress?: (key: TabKey) => void;
-  state?: any; // Expo Router BottomTabBarProps compatibility
+  state?: any;
   descriptors?: any;
   navigation?: any;
 }
+
+const PRIMARY_BLUE = '#075EE7';
+const INACTIVE_GRAY = '#64748B';
+const BORDER_LIGHT = '#E6ECF5';
+const FONT = Typography.fontFamily;
 
 export function BottomNavigation({
   activeTab = 'index',
@@ -31,10 +37,8 @@ export function BottomNavigation({
 }: BottomNavigationProps) {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
-  // Safe bottom padding: on devices with a physical or software bottom gesture/3-button bar
-  const bottomInset = Math.max(insets.bottom, Platform.OS === 'android' ? 8 : 4);
+  const bottomInset = Math.max(insets.bottom, Platform.OS === 'android' ? 8 : 6);
 
-  // If used as Expo Router's custom tabBar, derive activeTab from state
   const currentTab: TabKey = state
     ? (state.routes[state.index]?.name as TabKey) || activeTab
     : activeTab;
@@ -44,10 +48,10 @@ export function BottomNavigation({
       key: 'index',
       label: t('tabHome'),
       route: '/(tabs)',
-      icon: (color) => (
+      icon: (color, active) => (
         <Ionicons
-          name={currentTab === 'index' ? 'home' : 'home-outline'}
-          size={24}
+          name={active ? 'home' : 'home-outline'}
+          size={22}
           color={color}
         />
       ),
@@ -56,25 +60,33 @@ export function BottomNavigation({
       key: 'categories',
       label: t('tabServices'),
       route: '/(tabs)/categories',
-      icon: (color) => <LayoutGrid size={24} color={color} strokeWidth={currentTab === 'categories' ? 2.4 : 1.9} />,
+      icon: (color, active) => (
+        <LayoutGrid size={22} color={color} strokeWidth={active ? 2.3 : 1.85} />
+      ),
     },
     {
       key: 'bookings',
       label: t('tabBookings'),
       route: '/(tabs)/bookings',
-      icon: (color) => <Calendar size={24} color={color} strokeWidth={currentTab === 'bookings' ? 2.4 : 1.9} />,
+      icon: (color, active) => (
+        <Calendar size={22} color={color} strokeWidth={active ? 2.3 : 1.85} />
+      ),
     },
     {
       key: 'wishlist',
       label: t('tabWishlist'),
       route: '/(tabs)/wishlist',
-      icon: (color) => <Heart size={24} color={color} strokeWidth={currentTab === 'wishlist' ? 2.4 : 1.9} />,
+      icon: (color, active) => (
+        <Heart size={22} color={color} strokeWidth={active ? 2.3 : 1.85} />
+      ),
     },
     {
       key: 'profile',
       label: t('tabProfile'),
       route: '/(tabs)/profile',
-      icon: (color) => <User size={24} color={color} strokeWidth={currentTab === 'profile' ? 2.4 : 1.9} />,
+      icon: (color, active) => (
+        <User size={22} color={color} strokeWidth={active ? 2.3 : 1.85} />
+      ),
     },
   ];
 
@@ -97,23 +109,31 @@ export function BottomNavigation({
   };
 
   return (
-    <View style={[styles.container, { paddingBottom: bottomInset }]}>
+    <View
+      testID="bottom-navigation"
+      style={[styles.container, { paddingBottom: bottomInset }]}
+    >
       <View style={styles.navRow}>
         {NAV_ITEMS.map((item) => {
           const isActive = currentTab === item.key;
-          const color = isActive ? '#155EEF' : '#64748B';
+          const color = isActive ? PRIMARY_BLUE : INACTIVE_GRAY;
 
           return (
             <Pressable
               key={item.key}
-              style={styles.navItem}
+              testID={`bottom-tab-${item.key}`}
+              style={({ pressed }) => [styles.navItem, pressed && { opacity: 0.8 }]}
               onPress={() => handlePress(item)}
               accessibilityRole="tab"
               accessibilityState={{ selected: isActive }}
               accessibilityLabel={item.label}
             >
+              <View style={styles.indicatorSlot}>
+                {isActive ? <View style={styles.activeIndicator} /> : null}
+              </View>
+
               <View style={styles.iconContainer}>
-                {item.icon(color)}
+                {item.icon(color, isActive)}
               </View>
 
               <Text
@@ -122,11 +142,11 @@ export function BottomNavigation({
                   isActive ? styles.labelActive : styles.labelInactive,
                 ]}
                 numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
               >
                 {item.label}
               </Text>
-
-              {isActive && <View style={styles.activeIndicator} />}
             </Pressable>
           );
         })}
@@ -138,42 +158,38 @@ export function BottomNavigation({
 const styles = StyleSheet.create({
   container: {
     backgroundColor: '#FFFFFF',
-    paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -3 },
-        shadowOpacity: 0.05,
-        shadowRadius: 10,
-      },
-      android: {
-        elevation: 6,
-      },
-      default: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -3 },
-        shadowOpacity: 0.05,
-        shadowRadius: 10,
-      },
-    }),
+    borderTopColor: BORDER_LIGHT,
   },
   navRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    height: 54,
+    alignItems: 'stretch',
+    height: 58,
   },
   navItem: {
+    flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
-    paddingVertical: 4,
+    paddingHorizontal: 2,
+  },
+  indicatorSlot: {
+    height: 3,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    marginBottom: 4,
+  },
+  activeIndicator: {
+    width: 24,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: PRIMARY_BLUE,
   },
   iconContainer: {
-    width: 28,
-    height: 28,
+    width: 26,
+    height: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -183,18 +199,11 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   labelActive: {
-    fontWeight: '700',
-    color: '#155EEF',
+    fontFamily: FONT.bold,
+    color: PRIMARY_BLUE,
   },
   labelInactive: {
-    fontWeight: '500',
-    color: '#64748B',
-  },
-  activeIndicator: {
-    width: 24,
-    height: 2.5,
-    borderRadius: 1.5,
-    backgroundColor: '#155EEF',
-    marginTop: 2,
+    fontFamily: FONT.medium,
+    color: INACTIVE_GRAY,
   },
 });

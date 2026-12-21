@@ -24,9 +24,13 @@ function isValidRemoteUrl(raw?: string | null): boolean {
  * Normalizes canonical BookableService records returned by the backend.
  * Excludes inactive records and deduplicates by serviceId.
  */
-export function sanitizeServices(services: BookableService[]): BookableService[] {
+export function sanitizeServices(
+  services: BookableService[],
+  activePin?: string
+): BookableService[] {
   if (!Array.isArray(services)) return [];
 
+  const hasActivePin = Boolean(activePin && /^\d{6}$/.test(activePin));
   const seenIds = new Set<string>();
   const cleanList: BookableService[] = [];
 
@@ -38,7 +42,7 @@ export function sanitizeServices(services: BookableService[]): BookableService[]
     if (!serviceId || !name) continue;
     if (svc.isActive === false) continue;
     if (svc.status === 'DRAFT' || svc.status === 'ARCHIVED') continue;
-    if (svc.serviceableForPincode === false) continue;
+    if (hasActivePin && svc.serviceableForPincode === false) continue;
 
     if (seenIds.has(serviceId)) continue;
     seenIds.add(serviceId);
@@ -97,11 +101,11 @@ export function useServices(pincode?: string) {
     queryKey: queryKeys.services(activePin),
     queryFn: async () => {
       const data = await servicesApi.getServices(activePin);
-      return sanitizeServices(data);
+      return sanitizeServices(data, activePin);
     },
     staleTime: 3 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
-    retry: 2,
+    retry: 1,
     refetchOnWindowFocus: true,
   });
 }
@@ -115,7 +119,7 @@ export function useFeaturedServices() {
     },
     staleTime: 3 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
-    retry: 2,
+    retry: 1,
     refetchOnWindowFocus: true,
   });
 }

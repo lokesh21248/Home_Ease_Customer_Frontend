@@ -1,51 +1,84 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
+  Platform,
   Pressable,
-  TextInput,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useUserLocation } from '../../hooks/useUserLocation';
+import { useCart } from '../../context/CartContext';
 import { useLanguage } from '../../i18n';
+import { Typography } from '../../constants/theme';
 
 interface HomeHeroSectionProps {
   onLocationPress?: () => void;
   onNotificationPress?: () => void;
-  onInstantBookPress?: () => void;
-  onSchedulePress?: () => void;
   unreadCount?: number;
-  searchQuery?: string;
-  onSearchChange?: (text: string) => void;
+  hasBanners?: boolean;
 }
 
-const PRIMARY_BLUE = '#155EEF';
+const PRIMARY_BLUE = '#075EE7';
+const FONT = Typography.fontFamily;
 
 export function HomeHeroSection({
   onLocationPress,
   onNotificationPress,
-  onInstantBookPress,
-  onSchedulePress,
   unreadCount,
-  searchQuery = '',
-  onSearchChange,
 }: HomeHeroSectionProps) {
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
   const { address, loading: isLocationLoading } = useUserLocation();
+  const { cart } = useCart();
   const { language, toggleLanguage, t } = useLanguage();
 
-  const areaTitle =
-    address?.area || address?.city || (isLocationLoading ? 'Detecting...' : 'Select Location');
-  const fullAddress =
-    address?.formattedAddress ||
-    (address?.area && address?.city
-      ? `${address.area}, ${address.city}${address.pincode ? ` - ${address.pincode}` : ''}`
-      : isLocationLoading
-      ? 'Detecting your service location...'
-      : 'Tap to choose your service address');
+  const isCompact = screenWidth < 350;
+
+  const { areaTitle, locationSubtitle } = useMemo(() => {
+    const selectedAddr = cart.selectedAddress;
+    const rawArea = (
+      address?.area ||
+      address?.shortAddress ||
+      selectedAddr?.title ||
+      ''
+    ).trim();
+    const rawCity = (selectedAddr?.city || address?.city || '').trim();
+    const rawPincode = (selectedAddr?.pincode || address?.pincode || '')
+      .replace(/\D/g, '')
+      .trim();
+
+    const primaryTitle =
+      rawArea ||
+      rawCity ||
+      (isLocationLoading ? t('detectingLocation') : t('selectLocation'));
+
+    let subtitle = '';
+    if (rawArea && rawCity && rawArea.toLowerCase() !== rawCity.toLowerCase()) {
+      subtitle = `${rawArea}, ${rawCity}${rawPincode ? ` - ${rawPincode}` : ''}`;
+    } else if (rawCity) {
+      subtitle = rawPincode ? `${rawCity} - ${rawPincode}` : rawCity;
+    } else if (address?.formattedAddress) {
+      const base = address.formattedAddress.trim();
+      subtitle =
+        rawPincode && !base.includes(rawPincode) ? `${base} - ${rawPincode}` : base;
+    } else if (selectedAddr?.addressLine) {
+      const base = selectedAddr.addressLine.trim();
+      subtitle =
+        rawPincode && !base.includes(rawPincode) ? `${base} - ${rawPincode}` : base;
+    } else if (rawPincode) {
+      subtitle = rawPincode;
+    } else {
+      subtitle = isLocationLoading
+        ? t('detectingLocationSub')
+        : t('tapToSelectLocation');
+    }
+
+    return { areaTitle: primaryTitle, locationSubtitle: subtitle };
+  }, [cart.selectedAddress, address, isLocationLoading, t]);
 
   const handleLocation = () => {
     if (onLocationPress) onLocationPress();
@@ -57,142 +90,103 @@ export function HomeHeroSection({
     else router.push('/(tabs)/notifications');
   };
 
-  const handleInstant = () => {
-    if (onInstantBookPress) onInstantBookPress();
-    else router.push({ pathname: '/(tabs)/categories', params: { bookingType: 'INSTANT' } });
-  };
-
-  const handleSchedule = () => {
-    if (onSchedulePress) onSchedulePress();
-    else router.push({ pathname: '/(tabs)/categories', params: { bookingType: 'SCHEDULED' } });
-  };
+  const safeTop = Math.max(insets.top, Platform.OS === 'android' ? 12 : 10) + 8;
 
   return (
-    <View style={[styles.container, { paddingTop: Math.max(insets.top, 20) + 8 }]}>
-      {/* Top Bar: Location + Language Toggle + Notifications */}
+    <View
+      style={[
+        styles.container,
+        {
+          paddingTop: safeTop,
+          paddingBottom: 18,
+        },
+      ]}
+    >
       <View style={styles.topBar}>
         <Pressable
-          style={styles.locationContainer}
+          testID="home-location-selector"
+          style={({ pressed }) => [
+            styles.locationContainer,
+            pressed && styles.pressed,
+          ]}
           onPress={handleLocation}
           accessibilityRole="button"
-          accessibilityLabel={`Location: ${areaTitle}`}
+          accessibilityLabel={`${areaTitle}, ${locationSubtitle}`}
         >
-          <View style={styles.locationPinCircle}>
+          <View style={[styles.locationPinBox, isCompact && styles.locationPinBoxCompact]}>
             <Ionicons name="location-sharp" size={18} color="#FFFFFF" />
           </View>
+
           <View style={styles.locationTextCol}>
             <View style={styles.locationTitleRow}>
-              <Text style={styles.locationTitle} numberOfLines={1}>
+              <Text
+                style={[styles.locationTitle, isCompact && styles.locationTitleCompact]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {areaTitle}
               </Text>
-              <Ionicons name="chevron-down" size={14} color="#FFFFFF" style={{ marginLeft: 4 }} />
+              <Ionicons
+                name="chevron-down"
+                size={14}
+                color="#FFFFFF"
+                style={styles.chevronIcon}
+              />
             </View>
-            <Text style={styles.locationSub} numberOfLines={1}>
-              {fullAddress}
+            <Text
+              style={[styles.locationSub, isCompact && styles.locationSubCompact]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {locationSubtitle}
             </Text>
           </View>
         </Pressable>
 
         <View style={styles.rightActionsRow}>
           <Pressable
-            style={styles.langChip}
+            testID="home-language-toggle"
+            style={({ pressed }) => [
+              styles.langPill,
+              isCompact && styles.langPillCompact,
+              pressed && styles.pressed,
+            ]}
             onPress={() => void toggleLanguage()}
+            hitSlop={4}
             accessibilityRole="button"
             accessibilityLabel="Switch language between English and Telugu"
           >
-            <Text style={[styles.langText, language === 'en' && styles.langActive]}>EN</Text>
+            <Text style={[styles.langText, language === 'en' && styles.langActive]}>
+              EN
+            </Text>
             <Text style={styles.langSep}>|</Text>
-            <Text style={[styles.langText, language === 'te' && styles.langActive]}>తె</Text>
+            <Text style={[styles.langText, language === 'te' && styles.langActive]}>
+              తె
+            </Text>
           </Pressable>
 
           <Pressable
-            style={styles.bellButton}
+            testID="home-notifications-button"
+            style={({ pressed }) => [
+              styles.bellButton,
+              isCompact && styles.bellButtonCompact,
+              pressed && styles.pressed,
+            ]}
             onPress={handleNotification}
+            hitSlop={4}
             accessibilityRole="button"
             accessibilityLabel={`Notifications${unreadCount ? `, ${unreadCount} active` : ''}`}
           >
-            <Ionicons name="notifications-outline" size={20} color="#FFFFFF" />
+            <Ionicons name="notifications-outline" size={19} color="#FFFFFF" />
             {unreadCount != null && unreadCount > 0 ? (
               <View style={styles.bellBadge}>
-                <Text style={styles.bellBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+                <Text style={styles.bellBadgeText}>
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </Text>
               </View>
             ) : null}
           </Pressable>
         </View>
-      </View>
-
-      {/* Clean Brand & Hero Value Proposition */}
-      <View style={styles.heroCopy}>
-        <Text style={styles.brandTag}>{t('brandName')}</Text>
-        <Text style={styles.heroTitle}>{t('heroTitle')}</Text>
-        <Text style={styles.heroSubtitle}>{t('heroSubtitle')}</Text>
-      </View>
-
-      {/* Search Services Bar */}
-      <View style={styles.searchContainer}>
-        <Ionicons name="search" size={18} color={PRIMARY_BLUE} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder={t('searchPlaceholder')}
-          placeholderTextColor="#64748B"
-          value={searchQuery}
-          onChangeText={onSearchChange}
-          returnKeyType="search"
-          autoCapitalize="none"
-          autoCorrect={false}
-          accessibilityLabel={t('searchPlaceholder')}
-        />
-        {searchQuery.length > 0 ? (
-          <Pressable
-            onPress={() => onSearchChange?.('')}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={t('clearSearch')}
-          >
-            <Ionicons name="close-circle" size={18} color="#64748B" />
-          </Pressable>
-        ) : null}
-      </View>
-
-      {/* Two Clear Direct-Booking Quick Actions */}
-      <View style={styles.quickCardsRow}>
-        <Pressable
-          style={({ pressed }) => [styles.quickCard, pressed && styles.quickCardPressed]}
-          onPress={handleInstant}
-          accessibilityRole="button"
-          accessibilityLabel={t('bookInstant')}
-        >
-          <View style={styles.quickIconCircle}>
-            <Ionicons name="flash" size={20} color={PRIMARY_BLUE} />
-          </View>
-          <View style={styles.quickTextWrap}>
-            <Text style={styles.quickTitle} numberOfLines={1}>
-              {t('bookInstant')}
-            </Text>
-            <Text style={styles.quickSub} numberOfLines={1}>
-              {t('bookInstantSub')}
-            </Text>
-          </View>
-        </Pressable>
-
-        <Pressable
-          style={({ pressed }) => [styles.quickCard, pressed && styles.quickCardPressed]}
-          onPress={handleSchedule}
-          accessibilityRole="button"
-          accessibilityLabel={t('scheduleLater')}
-        >
-          <View style={styles.quickIconCircle}>
-            <Ionicons name="calendar" size={20} color={PRIMARY_BLUE} />
-          </View>
-          <View style={styles.quickTextWrap}>
-            <Text style={styles.quickTitle} numberOfLines={1}>
-              {t('scheduleLater')}
-            </Text>
-            <Text style={styles.quickSub} numberOfLines={1}>
-              {t('scheduleLaterSub')}
-            </Text>
-          </View>
-        </Pressable>
       </View>
     </View>
   );
@@ -201,7 +195,6 @@ export function HomeHeroSection({
 const styles = StyleSheet.create({
   container: {
     backgroundColor: PRIMARY_BLUE,
-    paddingBottom: 20,
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
@@ -210,178 +203,135 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    marginBottom: 14,
+    gap: 8,
   },
   locationContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
-    marginRight: 10,
+    minWidth: 0,
   },
-  locationPinCircle: {
+  pressed: {
+    opacity: 0.85,
+  },
+  locationPinBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.26)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+    flexShrink: 0,
+  },
+  locationPinBoxCompact: {
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
     marginRight: 8,
   },
   locationTextCol: {
     flex: 1,
+    minWidth: 0,
   },
   locationTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   locationTitle: {
-    fontSize: 15.5,
-    fontWeight: '800',
+    fontFamily: FONT.bold,
+    fontSize: 16,
     color: '#FFFFFF',
+    letterSpacing: -0.2,
+    flexShrink: 1,
+  },
+  locationTitleCompact: {
+    fontSize: 14.5,
+  },
+  chevronIcon: {
+    marginLeft: 4,
+    flexShrink: 0,
   },
   locationSub: {
-    fontSize: 11.5,
-    color: 'rgba(255, 255, 255, 0.86)',
-    marginTop: 1,
+    fontFamily: FONT.medium,
+    fontSize: 12,
+    color: 'rgba(255, 255, 255, 0.88)',
+    marginTop: 2,
+  },
+  locationSubCompact: {
+    fontSize: 11,
   },
   rightActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
-  langChip: {
+  langPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderWidth: 1,
+    justifyContent: 'center',
+    height: 36,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
     borderColor: 'rgba(255, 255, 255, 0.28)',
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    gap: 5,
+  },
+  langPillCompact: {
+    height: 34,
+    paddingHorizontal: 8,
     gap: 4,
   },
   langText: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontFamily: FONT.semiBold,
+    fontSize: 11.5,
     color: 'rgba(255, 255, 255, 0.72)',
   },
   langActive: {
+    fontFamily: FONT.extraBold,
     color: '#FFFFFF',
-    fontWeight: '800',
   },
   langSep: {
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.5)',
+    fontFamily: FONT.regular,
+    fontSize: 10,
+    color: 'rgba(255, 255, 255, 0.45)',
   },
   bellButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
     borderColor: 'rgba(255, 255, 255, 0.28)',
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
+  bellButtonCompact: {
+    width: 34,
+    height: 34,
+  },
   bellBadge: {
     position: 'absolute',
     top: 3,
     right: 3,
     backgroundColor: '#EF4444',
-    width: 15,
-    height: 15,
-    borderRadius: 7.5,
+    minWidth: 14,
+    height: 14,
+    borderRadius: 7,
+    paddingHorizontal: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
+    borderWidth: 1.2,
     borderColor: PRIMARY_BLUE,
   },
   bellBadgeText: {
+    fontFamily: FONT.bold,
     color: '#FFFFFF',
-    fontSize: 8.5,
-    fontWeight: '800',
-  },
-  heroCopy: {
-    paddingHorizontal: 16,
-    marginBottom: 14,
-  },
-  brandTag: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: 'rgba(255, 255, 255, 0.86)',
-    textTransform: 'uppercase',
-    letterSpacing: 0.9,
-    marginBottom: 4,
-  },
-  heroTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    lineHeight: 28,
-    letterSpacing: -0.3,
-  },
-  heroSubtitle: {
-    fontSize: 13,
-    color: 'rgba(255, 255, 255, 0.88)',
-    marginTop: 5,
-    lineHeight: 18,
-  },
-  searchContainer: {
-    marginHorizontal: 16,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    height: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 14,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: '#0F172A',
-    height: '100%',
-  },
-  quickCardsRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    gap: 10,
-  },
-  quickCard: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minHeight: 58,
-  },
-  quickCardPressed: {
-    opacity: 0.9,
-  },
-  quickIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: '#EEF4FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickTextWrap: {
-    flex: 1,
-  },
-  quickTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  quickSub: {
-    fontSize: 11.5,
-    color: '#64748B',
-    marginTop: 1,
+    fontSize: 8,
   },
 });

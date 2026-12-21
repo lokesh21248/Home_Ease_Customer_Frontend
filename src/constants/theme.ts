@@ -3,12 +3,12 @@
  */
 
 export const Colors = {
-  // Brand — HomeEase Services-Only Blue (#155EEF) & White (#FFFFFF)
-  primary: '#155EEF',
-  primaryDark: '#0F46C4',
-  primaryLight: '#3B7BFF',
-  primaryFade: 'rgba(21, 94, 239, 0.10)',
-  primaryFade2: 'rgba(21, 94, 239, 0.05)',
+  // Brand — HomeEase Blue
+  primary: '#075EE7',
+  primaryDark: '#054BB8',
+  primaryLight: '#3B82F6',
+  primaryFade: 'rgba(7, 94, 231, 0.10)',
+  primaryFade2: 'rgba(7, 94, 231, 0.05)',
 
   // Accent
   accent: '#FF6B35',
@@ -17,54 +17,54 @@ export const Colors = {
   accentGreen: '#10B981',
 
   // Semantic
-  success: '#15803D',
-  successLight: '#DCFCE7',
-  warning: '#B45309',
-  warningLight: '#FEF3C7',
-  error: '#B91C1C',
-  errorLight: '#FEE2E2',
-  info: '#155EEF',
+  success: '#10B981',
+  successLight: 'rgba(16,185,129,0.12)',
+  warning: '#F59E0B',
+  warningLight: 'rgba(245,158,11,0.12)',
+  error: '#EF4444',
+  errorLight: 'rgba(239,68,68,0.12)',
+  info: '#3B82F6',
 
-  // Neutrals — Clean white & high-contrast slate
-  background: '#FFFFFF',
+  // Neutrals — Light theme
+  background: '#FAFBFD',
   surface: '#FFFFFF',
-  surfaceLight: '#F8FAFC',
-  surfaceDark: '#F1F5F9',
+  surfaceLight: '#F4F7FB',
+  surfaceDark: '#EEF2F7',
   card: '#FFFFFF',
-  border: '#E2E8F0',
+  border: '#E6ECF5',
   borderLight: '#F1F5F9',
-  borderActive: '#155EEF',
-  divider: '#F1F5F9',
+  borderActive: '#075EE7',
+  divider: '#EEF2F7',
 
   // Text
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#64748B',
+  textPrimary: '#0C1734',
+  textSecondary: '#5B677D',
+  textMuted: '#8D99AE',
   textDisabled: '#CBD5E1',
   textOnPrimary: '#FFFFFF',
   textOnAccent: '#FFFFFF',
-  textBlue: '#155EEF',
+  textBlue: '#075EE7',
 
   // Overlay
-  overlay: 'rgba(15, 23, 42, 0.45)',
-  overlayLight: 'rgba(15, 23, 42, 0.12)',
-  glassBg: 'rgba(255,255,255,0.95)',
-  glassBorder: 'rgba(15,23,42,0.06)',
+  overlay: 'rgba(0,0,0,0.45)',
+  overlayLight: 'rgba(0,0,0,0.12)',
+  glassBg: 'rgba(255,255,255,0.92)',
+  glassBorder: 'rgba(0,0,0,0.06)',
 
   // Status
-  searching: '#D97706',
-  accepted: '#155EEF',
-  inProgress: '#155EEF',
-  completed: '#15803D',
-  cancelled: '#B91C1C',
+  searching: '#F59E0B',
+  accepted: '#3B82F6',
+  inProgress: '#2563EB',
+  completed: '#10B981',
+  cancelled: '#EF4444',
 
   // Gradients
-  gradientPrimary: ['#155EEF', '#0F46C4'] as const,
+  gradientPrimary: ['#2563EB', '#1D4ED8'] as const,
   gradientAccent: ['#FF6B35', '#FF8C00'] as const,
-  gradientSuccess: ['#15803D', '#166534'] as const,
-  gradientCard: ['#FFFFFF', '#F8FAFC'] as const,
-  gradientBg: ['#FFFFFF', '#F8FAFC'] as const,
-  gradientHero: ['#0F46C4', '#155EEF'] as const,
+  gradientSuccess: ['#10B981', '#059669'] as const,
+  gradientCard: ['#FFFFFF', '#F8F9FC'] as const,
+  gradientBg: ['#FFFFFF', '#F3F4F8'] as const,
+  gradientHero: ['#1E40AF', '#2563EB'] as const,
 };
 
 export const Typography = {

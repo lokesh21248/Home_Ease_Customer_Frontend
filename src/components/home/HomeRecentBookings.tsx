@@ -3,17 +3,23 @@ import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useMyBookings } from '../../hooks/useMyBookings';
-import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../constants/theme';
+import { useLanguage } from '../../i18n';
+import { Typography, Spacing, BorderRadius } from '../../constants/theme';
 import { Booking } from '../../api/client';
+
+const PRIMARY_BLUE = '#075EE7';
+const TEXT_DARK = '#0C1734';
+const TEXT_MUTED = '#5B677D';
+const SUCCESS_GREEN = '#16A34A';
 
 export function HomeRecentBookings() {
   const { data: bookings = [] } = useMyBookings();
+  const { t } = useLanguage();
 
   if (!bookings || bookings.length === 0) {
     return null;
   }
 
-  // Take the 3 most recent bookings
   const recentList = bookings.slice(0, 3);
 
   const handleBookingPress = (booking: Booking) => {
@@ -23,13 +29,13 @@ export function HomeRecentBookings() {
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
-        <Text style={styles.sectionTitle}>Recently Booked</Text>
+        <Text style={styles.sectionTitle}>{t('recentlyBookedTitle')}</Text>
         <Pressable
           onPress={() => router.push('/(tabs)/bookings')}
           accessibilityRole="button"
           accessibilityLabel="View all bookings"
         >
-          <Text style={styles.viewAllText}>View All →</Text>
+          <Text style={styles.viewAllText}>{t('viewAll')} →</Text>
         </Pressable>
       </View>
 
@@ -38,20 +44,19 @@ export function HomeRecentBookings() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {recentList.map((item, index) => {
+        {recentList.map((item) => {
           const isOngoing =
             item.status === 'SEARCHING' ||
             item.status === 'ACCEPTED' ||
             item.status === 'ON_THE_WAY' ||
+            item.status === 'ARRIVED' ||
             item.status === 'IN_PROGRESS';
-          const isLast = index === recentList.length - 1;
 
           return (
             <Pressable
               key={item.bookingId}
               style={({ pressed }) => [
                 styles.card,
-                !isLast && { marginRight: 12 },
                 pressed && styles.cardPressed,
               ]}
               onPress={() => handleBookingPress(item)}
@@ -63,19 +68,23 @@ export function HomeRecentBookings() {
                   <Ionicons
                     name={isOngoing ? 'pulse-outline' : 'checkmark-done'}
                     size={16}
-                    color={isOngoing ? Colors.primary : Colors.success}
+                    color={isOngoing ? PRIMARY_BLUE : SUCCESS_GREEN}
                   />
                 </View>
                 <View
                   style={[
                     styles.statusPill,
-                    { backgroundColor: isOngoing ? Colors.primaryFade : Colors.successLight },
+                    {
+                      backgroundColor: isOngoing
+                        ? 'rgba(7, 94, 231, 0.10)'
+                        : 'rgba(22, 163, 74, 0.12)',
+                    },
                   ]}
                 >
                   <Text
                     style={[
                       styles.statusPillText,
-                      { color: isOngoing ? Colors.primary : Colors.success },
+                      { color: isOngoing ? PRIMARY_BLUE : SUCCESS_GREEN },
                     ]}
                   >
                     {isOngoing ? 'Active' : 'Completed'}
@@ -107,42 +116,40 @@ export function HomeRecentBookings() {
 
 const styles = StyleSheet.create({
   container: {
-    marginTop: 18,
-    marginBottom: 10,
+    marginTop: 16,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   sectionTitle: {
-    fontFamily: Typography.fontFamily.bold,
-    fontSize: 18,
-    color: Colors.textPrimary,
+    fontFamily: Typography.fontFamily.extraBold,
+    fontSize: 17.5,
+    color: TEXT_DARK,
+    letterSpacing: -0.3,
   },
   viewAllText: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: 13,
-    color: Colors.primary,
+    fontFamily: Typography.fontFamily.bold,
+    fontSize: 13.5,
+    color: PRIMARY_BLUE,
   },
   scrollContent: {
-    paddingLeft: 16,
-    paddingRight: 20,
+    paddingHorizontal: 16,
+    gap: 10,
   },
   card: {
-    width: 220,
-    backgroundColor: Colors.surface,
+    width: 216,
+    backgroundColor: '#FFFFFF',
     borderRadius: BorderRadius.lg,
     borderWidth: 1,
-    borderColor: Colors.border,
+    borderColor: '#E6ECF5',
     padding: Spacing.md,
-    ...Shadows.sm,
   },
   cardPressed: {
     opacity: 0.9,
-    transform: [{ scale: 0.98 }],
   },
   cardHeader: {
     flexDirection: 'row',
@@ -154,7 +161,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: Colors.surfaceLight,
+    backgroundColor: '#F2F6FC',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -170,13 +177,13 @@ const styles = StyleSheet.create({
   serviceName: {
     fontFamily: Typography.fontFamily.bold,
     fontSize: Typography.fontSize.base,
-    color: Colors.textPrimary,
+    color: TEXT_DARK,
     marginBottom: 2,
   },
   bookingId: {
     fontFamily: Typography.fontFamily.regular,
     fontSize: 11,
-    color: Colors.textSecondary,
+    color: TEXT_MUTED,
     marginBottom: 10,
   },
   cardFooter: {
@@ -185,17 +192,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: Colors.borderLight,
+    borderTopColor: '#F1F5F9',
   },
   priceText: {
     fontFamily: Typography.fontFamily.extraBold,
     fontSize: 14,
-    color: Colors.textPrimary,
+    color: TEXT_DARK,
   },
   actionText: {
     fontFamily: Typography.fontFamily.bold,
     fontSize: 12,
-    color: Colors.primary,
+    color: PRIMARY_BLUE,
   },
 });
-

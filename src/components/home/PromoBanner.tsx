@@ -1,103 +1,110 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
-  View,
-  StyleSheet,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Pressable,
   ScrollView,
+  StyleSheet,
+  View,
   useWindowDimensions,
-  Platform,
-  NativeSyntheticEvent,
-  NativeScrollEvent,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { HomeColors } from './types';
 import { Banner } from '../../api/client';
-import { LayoutConstants } from '../../constants/layout';
 
 interface PromoBannerProps {
   banners?: Banner[];
   onPress?: (targetId: string, title: string) => void;
+  overlapHero?: boolean;
 }
 
-// Banner image aspect ratio from native asset (434 x 189)
+const HORIZONTAL_PADDING = 16;
+const BANNER_RADIUS = 18;
 const BANNER_ASPECT_RATIO = 434 / 189;
+const PRIMARY_BLUE = '#075EE7';
+const INACTIVE_DOT = '#CBD5E1';
 
 export function PromoBanner({ banners = [], onPress }: PromoBannerProps) {
   const { width: screenWidth } = useWindowDimensions();
   const [activeDot, setActiveDot] = useState(0);
 
-  if (!banners || banners.length === 0) {
-    return null;
-  }
+  const bannerList = Array.isArray(banners)
+    ? banners.filter((b) => b && b.isActive !== false && Boolean(b.imageUrl))
+    : [];
 
-  const bannerList = banners.filter((b) => b.isActive !== false);
+  const updateActiveSlide = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (screenWidth <= 0 || bannerList.length <= 1) return;
+      const offsetX = event.nativeEvent.contentOffset.x;
+      const index = Math.round(offsetX / screenWidth);
+      if (index >= 0 && index < bannerList.length) {
+        setActiveDot((prev) => (prev === index ? prev : index));
+      }
+    },
+    [screenWidth, bannerList.length]
+  );
+
   if (bannerList.length === 0) {
     return null;
   }
 
-  const bannerWidth = screenWidth - LayoutConstants.HORIZONTAL_PADDING * 2;
+  const bannerWidth = Math.max(200, screenWidth - HORIZONTAL_PADDING * 2);
   const bannerHeight = Math.round(bannerWidth / BANNER_ASPECT_RATIO);
 
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const offsetX = event.nativeEvent.contentOffset.x;
-    const index = Math.round(offsetX / screenWidth);
-    if (index >= 0 && index < bannerList.length && index !== activeDot) {
-      setActiveDot(index);
-    }
-  };
-
   return (
-    <View style={styles.container}>
+    <View style={styles.container} testID="home-promo-banner">
       <ScrollView
         horizontal
         pagingEnabled
+        scrollEnabled={bannerList.length > 1}
         showsHorizontalScrollIndicator={false}
-        onMomentumScrollEnd={handleScroll}
+        onScroll={updateActiveSlide}
+        onMomentumScrollEnd={updateActiveSlide}
+        scrollEventThrottle={16}
         decelerationRate="fast"
         contentContainerStyle={styles.scrollContainer}
       >
-        {bannerList.map((banner, idx) => {
-          const imageSource = banner.imageUrl ? { uri: banner.imageUrl } : null;
-          return (
-            <View
-              key={banner.bannerId || `banner-${idx}`}
-              style={[styles.slideWrap, { width: screenWidth }]}
+        {bannerList.map((banner, idx) => (
+          <View
+            key={banner.bannerId || `banner-${idx}`}
+            style={[styles.slideWrap, { width: screenWidth }]}
+          >
+            <Pressable
+              style={({ pressed }) => [
+                styles.bannerCard,
+                {
+                  width: bannerWidth,
+                  height: bannerHeight,
+                },
+                pressed && styles.bannerPressed,
+              ]}
+              onPress={() => onPress?.(banner.targetId, banner.title)}
+              accessibilityRole="button"
+              accessibilityLabel={banner.title || 'Promotional Banner'}
             >
-              <Pressable
-                style={[
-                  styles.bannerCard,
-                  {
-                    width: bannerWidth,
-                    height: bannerHeight,
-                  },
-                ]}
-                onPress={() => onPress?.(banner.targetId, banner.title)}
-                accessibilityRole="button"
-                accessibilityLabel={banner.title || 'Promotional Banner'}
-              >
-                <Image
-                  source={imageSource}
-                  style={styles.bannerImage}
-                  contentFit="cover"
-                  transition={200}
-                />
-              </Pressable>
-            </View>
-          );
-        })}
+              <Image
+                source={{ uri: banner.imageUrl }}
+                style={styles.bannerImage}
+                contentFit="cover"
+                transition={180}
+              />
+            </Pressable>
+          </View>
+        ))}
       </ScrollView>
 
-      {/* Carousel Indicator Dots */}
-      {bannerList.length > 1 && (
-        <View style={styles.dotsRow}>
-          {bannerList.map((_, idx) => (
+      {bannerList.length > 1 ? (
+        <View style={styles.dotsRow} accessibilityLabel="Banner pagination">
+          {bannerList.map((banner, idx) => (
             <View
-              key={idx}
-              style={[styles.dot, activeDot === idx ? styles.dotActive : styles.dotInactive]}
+              key={banner.bannerId || `dot-${idx}`}
+              style={[
+                styles.dot,
+                activeDot === idx ? styles.dotActive : styles.dotInactive,
+              ]}
             />
           ))}
         </View>
-      )}
+      ) : null}
     </View>
   );
 }
@@ -111,30 +118,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   slideWrap: {
+    paddingHorizontal: HORIZONTAL_PADDING,
     alignItems: 'center',
     justifyContent: 'center',
   },
   bannerCard: {
-    borderRadius: 16,
+    borderRadius: BANNER_RADIUS,
     overflow: 'hidden',
-    backgroundColor: HomeColors.white,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 3,
-      },
-      default: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.08,
-        shadowRadius: 8,
-      },
-    }),
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E6ECF5',
+  },
+  bannerPressed: {
+    opacity: 0.94,
   },
   bannerImage: {
     width: '100%',
@@ -148,15 +144,15 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   dot: {
-    height: 5,
-    borderRadius: 2.5,
+    height: 6,
+    borderRadius: 3,
   },
   dotActive: {
-    width: 20,
-    backgroundColor: HomeColors.activeBlue,
+    width: 18,
+    backgroundColor: PRIMARY_BLUE,
   },
   dotInactive: {
-    width: 5,
-    backgroundColor: HomeColors.inactiveDot,
+    width: 6,
+    backgroundColor: INACTIVE_DOT,
   },
 });

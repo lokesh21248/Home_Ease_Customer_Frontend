@@ -18,6 +18,12 @@ import {
   SubService,
   TimeSlot,
 } from '../api/client';
+import {
+  computeIntervalPriceForMinutes,
+  formatReadableDuration,
+  normalizeDurationOptions,
+  pickDefaultDurationOption,
+} from '../services/durationPricing';
 
 export type PaymentMethod = 'COD' | 'UPI' | 'CARD' | 'NET_BANKING' | 'WALLET';
 
@@ -210,9 +216,34 @@ function normalizeBookableService(svc: BookableService | DynamicServiceDetail): 
     isFeatured: bookable.isFeatured ?? detail.isFeatured,
     displayOrder: bookable.displayOrder ?? detail.displayOrder,
     bookingTypes: svc.bookingTypes,
+    instantBookingEnabled: bookable.instantBookingEnabled ?? detail.instantBookingEnabled,
+    scheduledBookingEnabled: bookable.scheduledBookingEnabled ?? detail.scheduledBookingEnabled,
     defaultSubServiceId: bookable.defaultSubServiceId || detail.defaultSubServiceId,
+    durations: detail.durations,
+    durationOptions: detail.durationOptions,
     subServices: svc.subServices,
-  };
+  } as BookableService;
+}
+
+function resolveSupportedBookingType(
+  service: BookableService,
+  preferred: 'INSTANT' | 'SCHEDULED'
+): 'INSTANT' | 'SCHEDULED' {
+  const types = Array.isArray(service.bookingTypes)
+    ? service.bookingTypes.map((t) => String(t).toUpperCase())
+    : [];
+  const supportsInstant =
+    types.length > 0 ? types.includes('INSTANT') : service.instantBookingEnabled !== false;
+  const supportsScheduled =
+    types.length > 0 ? types.includes('SCHEDULED') : service.scheduledBookingEnabled !== false;
+
+  if (preferred === 'INSTANT' && !supportsInstant && supportsScheduled) {
+    return 'SCHEDULED';
+  }
+  if (preferred === 'SCHEDULED' && !supportsScheduled && supportsInstant) {
+    return 'INSTANT';
+  }
+  return preferred;
 }
 
 function buildCartItem(
@@ -220,21 +251,50 @@ function buildCartItem(
   options?: SelectServiceOptions
 ): CartServiceItem {
   const explicitSub = options?.subService;
+  const normalizedOptions = normalizeDurationOptions(service as unknown as DynamicServiceDetail);
+  const defaultDurationOpt =
+    !options?.durationId && !options?.requestedDurationMinutes && !explicitSub
+      ? pickDefaultDurationOption(normalizedOptions, service as unknown as DynamicServiceDetail)
+      : null;
+
+  const resolvedDurationMinutes = Number(
+    options?.requestedDurationMinutes ??
+      options?.estimatedMinutes ??
+      explicitSub?.estimatedMins ??
+      defaultDurationOpt?.minutes ??
+      service.defaultDurationMinutes ??
+      service.minDurationMinutes ??
+      service.estimatedMinutes ??
+      60
+  );
+  const estimatedMinutes =
+    Number.isFinite(resolvedDurationMinutes) && resolvedDurationMinutes > 0
+      ? Math.round(resolvedDurationMinutes)
+      : 60;
+
+  const intervalComputedPrice =
+    options?.unitPrice == null && !explicitSub && !defaultDurationOpt
+      ? computeIntervalPriceForMinutes(estimatedMinutes, service)
+      : null;
+
   const unitPrice = Number(
     options?.unitPrice ??
       explicitSub?.basePrice ??
+      defaultDurationOpt?.price ??
+      intervalComputedPrice ??
       service.basePrice ??
       service.startingPrice ??
       0
   );
-  const estimatedMinutes = Number(
-    options?.estimatedMinutes ??
-      explicitSub?.estimatedMins ??
-      service.estimatedMinutes ??
-      60
-  );
   const resolvedDefaultSubId =
     explicitSub?.subServiceId || service.defaultSubServiceId || service.serviceId;
+
+  const resolvedDurationId =
+    options?.durationId ??
+    (defaultDurationOpt && !defaultDurationOpt.synthetic ? defaultDurationOpt.durationId : undefined);
+  const resolvedDurationLabel =
+    options?.durationLabel ??
+    (defaultDurationOpt ? defaultDurationOpt.label : formatReadableDuration(estimatedMinutes));
 
   const compatSubService: SubService = explicitSub ?? {
     subServiceId: resolvedDefaultSubId,
@@ -259,13 +319,13 @@ function buildCartItem(
     mrp: service.mrp ?? null,
     gstPercentage: service.gstPercentage,
     estimatedMinutes: Number.isFinite(estimatedMinutes) && estimatedMinutes > 0 ? estimatedMinutes : 60,
-    requestedDurationMinutes: options?.requestedDurationMinutes,
+    requestedDurationMinutes: options?.requestedDurationMinutes ?? estimatedMinutes,
     requireConfirmedQuote: options?.requireConfirmedQuote ?? service.requireConfirmedQuote ?? service.pricingType === 'STARTING_FROM',
     quoteConfirmed: options?.quoteConfirmed,
     confirmedQuoteAmount: options?.confirmedQuoteAmount,
     quantity: Math.max(1, Number(options?.quantity) || 1),
-    durationId: options?.durationId,
-    durationLabel: options?.durationLabel,
+    durationId: resolvedDurationId,
+    durationLabel: resolvedDurationLabel,
     packageId: options?.packageId,
     packageName: options?.packageName,
     defaultSubServiceId: service.defaultSubServiceId,
@@ -323,21 +383,19 @@ function cartReducer(state: CartState, action: CartAction): CartState {
     case 'ADD_SERVICE_TO_CART': {
       const normalized = normalizeBookableService(action.payload.service);
       const nextItem = buildCartItem(normalized, action.payload.options);
-      const existingIdx = state.items.findIndex(
-        (i) =>
-          i.serviceId === nextItem.serviceId &&
-          (i.durationId || '') === (nextItem.durationId || '') &&
-          (i.packageId || '') === (nextItem.packageId || '') &&
-          (i.legacySubServiceId || '') === (nextItem.legacySubServiceId || '')
-      );
+      const existingIdx = state.items.findIndex((i) => i.serviceId === nextItem.serviceId);
 
       let newItems: CartServiceItem[];
       if (existingIdx >= 0) {
+        // Prevent duplicate cart items: update existing service entry in place instead of duplicating
         newItems = state.items.map((item, idx) =>
           idx === existingIdx
             ? {
-                ...item,
-                quantity: Math.max(1, item.quantity + nextItem.quantity),
+                ...nextItem,
+                quantity:
+                  action.payload.options?.quantity != null
+                    ? Math.max(1, Number(action.payload.options.quantity))
+                    : item.quantity,
                 selectedAddons:
                   nextItem.selectedAddons.length > 0 ? nextItem.selectedAddons : item.selectedAddons,
               }
@@ -348,12 +406,15 @@ function cartReducer(state: CartState, action: CartAction): CartState {
       }
 
       const primaryService = state.selectedService ?? normalized;
+      const desiredBookingType = action.payload.options?.bookingType ?? state.bookingType;
+      const validatedBookingType = resolveSupportedBookingType(normalized, desiredBookingType);
+
       return {
         ...state,
         selectedService: primaryService,
         category: primaryService,
         items: newItems,
-        bookingType: action.payload.options?.bookingType ?? state.bookingType,
+        bookingType: validatedBookingType,
         ...computeTotals(newItems, state.coupon),
       };
     }
@@ -537,6 +598,25 @@ function cartReducer(state: CartState, action: CartAction): CartState {
             : {}),
           ...(svc.maxDurationMinutes != null
             ? { maxDurationMinutes: Number(svc.maxDurationMinutes) }
+            : {}),
+          ...(svc.durationUnit ? { durationUnit: svc.durationUnit } : {}),
+          ...(svc.durationIntervalMinutes != null && Number(svc.durationIntervalMinutes) > 0
+            ? { durationIntervalMinutes: Number(svc.durationIntervalMinutes) }
+            : {}),
+          ...(svc.defaultDurationMinutes != null && Number(svc.defaultDurationMinutes) > 0
+            ? { defaultDurationMinutes: Number(svc.defaultDurationMinutes) }
+            : {}),
+          ...(svc.hourlyPrice != null && Number.isFinite(Number(svc.hourlyPrice))
+            ? { hourlyPrice: Number(svc.hourlyPrice) }
+            : {}),
+          ...(svc.bufferDurationMinutes != null && Number(svc.bufferDurationMinutes) >= 0
+            ? { bufferDurationMinutes: Number(svc.bufferDurationMinutes) }
+            : {}),
+          ...(svc.allowAdditionalTime !== undefined
+            ? { allowAdditionalTime: Boolean(svc.allowAdditionalTime) }
+            : {}),
+          ...(svc.maxExtensionMinutes != null && Number(svc.maxExtensionMinutes) >= 0
+            ? { maxExtensionMinutes: Number(svc.maxExtensionMinutes) }
             : {}),
           ...(svc.additionalIntervalMinutes != null
             ? { additionalIntervalMinutes: Number(svc.additionalIntervalMinutes) }
@@ -738,10 +818,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const clearCart = useCallback(() => dispatch({ type: 'CLEAR_CART' }), []);
 
   const isServiceSelected = useCallback(
-    (serviceId: string) =>
-      cart.selectedService?.serviceId === serviceId ||
-      cart.items.some((i) => i.serviceId === serviceId),
-    [cart.selectedService, cart.items]
+    (serviceId: string) => cart.items.some((i) => i.serviceId === serviceId),
+    [cart.items]
   );
 
   const isSubServiceSelected = useCallback(

@@ -1,24 +1,48 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCart } from '../../context/CartContext';
 import { useLanguage } from '../../i18n';
+import { Typography } from '../../constants/theme';
 
-const PRIMARY_BLUE = '#155EEF';
+const PRIMARY_BLUE = '#075EE7';
+const PAGE_BG = '#FAFBFD';
+const FONT = Typography.fontFamily;
 
-export function CartSummaryBar({ bottomOffset = 12 }: { bottomOffset?: number }) {
-  const { cart, itemCount, clearCart } = useCart();
+export interface CartSummaryBarProps {
+  bottomOffset?: number;
+  docked?: boolean;
+}
+
+export function CartSummaryBar({
+  bottomOffset = 12,
+  docked = false,
+}: CartSummaryBarProps) {
+  const { cart } = useCart();
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
 
   if (cart.items.length === 0) {
     return null;
   }
 
-  const primaryServiceId = cart.selectedService?.serviceId || cart.items[0]?.serviceId;
-  const label = itemCount === 1 ? t('serviceInCart') : t('servicesInCart');
+  const selectedCount = cart.items.reduce(
+    (sum, item) => sum + Math.max(1, Number(item.quantity) || 1),
+    0
+  );
+  const primaryServiceId =
+    cart.selectedService?.serviceId || cart.items[0]?.serviceId;
+  const label = selectedCount === 1 ? t('serviceInCart') : t('servicesInCart');
+  const isCompact = width < 350;
 
   const handleContinue = () => {
     router.push({
@@ -31,41 +55,70 @@ export function CartSummaryBar({ bottomOffset = 12 }: { bottomOffset?: number })
   };
 
   return (
-    <View style={[styles.wrapper, { bottom: Math.max(bottomOffset, insets.bottom > 0 ? bottomOffset : 12) }]}>
-      <View style={styles.bar}>
-        <Pressable
-          style={styles.clearBtn}
-          onPress={clearCart}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Clear cart"
-        >
-          <Ionicons name="trash-outline" size={16} color="#FFFFFF" />
-        </Pressable>
+    <View
+      testID="cart-summary-bar"
+      style={
+        docked
+          ? styles.dockedWrapper
+          : [
+              styles.floatingWrapper,
+              {
+                bottom: Math.max(
+                  bottomOffset,
+                  insets.bottom > 0 ? bottomOffset : 12
+                ),
+              },
+            ]
+      }
+    >
+      <Pressable
+        testID="cart-summary-cta"
+        style={({ pressed }) => [
+          styles.bar,
+          isCompact && styles.barCompact,
+          pressed && styles.barPressed,
+        ]}
+        onPress={handleContinue}
+        accessibilityRole="button"
+        accessibilityLabel={`${selectedCount} ${label}, ₹${Math.round(cart.total)}, ${t('viewCart')}`}
+      >
+        <View style={[styles.bagIconWrap, isCompact && styles.bagIconWrapCompact]}>
+          <Ionicons name="bag-handle-outline" size={20} color="#FFFFFF" />
+        </View>
 
         <View style={styles.summaryCol}>
           <Text style={styles.countText} numberOfLines={1}>
-            {itemCount} {label}
+            {selectedCount} {label}
           </Text>
-          <Text style={styles.totalText}>₹{Math.round(cart.total).toLocaleString('en-IN')}</Text>
+          <Text
+            style={[styles.totalText, isCompact && styles.totalTextCompact]}
+            numberOfLines={1}
+          >
+            ₹{Math.round(cart.total).toLocaleString('en-IN')}
+          </Text>
         </View>
 
-        <Pressable
-          style={({ pressed }) => [styles.ctaBtn, pressed && { opacity: 0.9 }]}
-          onPress={handleContinue}
-          accessibilityRole="button"
-          accessibilityLabel={t('proceedToDateTime')}
-        >
-          <Text style={styles.ctaText}>{t('viewCartCheckout')}</Text>
-          <Ionicons name="arrow-forward" size={15} color={PRIMARY_BLUE} />
-        </Pressable>
-      </View>
+        <View style={[styles.ctaPill, isCompact && styles.ctaPillCompact]}>
+          <Text style={[styles.ctaText, isCompact && styles.ctaTextCompact]} numberOfLines={1}>
+            {t('viewCart')}
+          </Text>
+          <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+        </View>
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrapper: {
+  dockedWrapper: {
+    backgroundColor: PAGE_BG,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#EEF2F8',
+  },
+  floatingWrapper: {
     position: 'absolute',
     left: 16,
     right: 16,
@@ -78,46 +131,70 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    gap: 10,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.22,
-    shadowRadius: 12,
-    elevation: 8,
+    gap: 12,
   },
-  clearBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+  barCompact: {
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    gap: 9,
+  },
+  barPressed: {
+    opacity: 0.93,
+  },
+  bagIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     backgroundColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  bagIconWrapCompact: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
   },
   summaryCol: {
     flex: 1,
+    minWidth: 0,
   },
   countText: {
+    fontFamily: FONT.medium,
     fontSize: 12,
-    fontWeight: '600',
-    color: 'rgba(255, 255, 255, 0.88)',
+    color: 'rgba(255, 255, 255, 0.9)',
   },
   totalText: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontFamily: FONT.extraBold,
+    fontSize: 17,
     color: '#FFFFFF',
+    letterSpacing: -0.2,
+    marginTop: 1,
   },
-  ctaBtn: {
+  totalTextCompact: {
+    fontSize: 15.5,
+  },
+  ctaPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     gap: 6,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    flexShrink: 0,
+  },
+  ctaPillCompact: {
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    gap: 4,
   },
   ctaText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: PRIMARY_BLUE,
+    fontFamily: FONT.bold,
+    fontSize: 13.5,
+    color: '#FFFFFF',
+  },
+  ctaTextCompact: {
+    fontSize: 12.5,
   },
 });

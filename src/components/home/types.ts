@@ -1,16 +1,17 @@
 export const HomeColors = {
-  primaryBlue: '#1479F8',
-  darkNavy: '#101828',
-  secondaryGray: '#667085',
-  lightGray: '#9CA3AF',
-  lightBackground: '#F7F8FA',
-  cardBorder: '#F0F2F5',
+  primaryBlue: '#075EE7',
+  darkNavy: '#0C1734',
+  secondaryGray: '#5B677D',
+  lightGray: '#94A3B8',
+  lightBackground: '#FAFBFD',
+  cardBorder: '#E6ECF5',
   white: '#FFFFFF',
-  activeBlue: '#1479F8',
-  inactiveDot: '#D1D5DB',
-  notificationRed: '#FF3B30',
-  translucentWhite: 'rgba(255, 255, 255, 0.2)',
-  borderTranslucent: 'rgba(255, 255, 255, 0.3)',
+  activeBlue: '#075EE7',
+  selectedGreen: '#16A34A',
+  inactiveDot: '#CBD5E1',
+  notificationRed: '#EF4444',
+  translucentWhite: 'rgba(255, 255, 255, 0.16)',
+  borderTranslucent: 'rgba(255, 255, 255, 0.28)',
 };
 
 export interface CategoryItem {
