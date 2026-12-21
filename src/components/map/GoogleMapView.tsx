@@ -53,6 +53,7 @@ import {
 import { liveLabel } from '../../services/workerMarkerStyle';
 import { MINIMAL_LIGHT_MAP_STYLE } from '../../constants/mapStyle';
 import { CustomerHomeMarker } from './CustomerHomeMarker';
+import { DeliveryCenterPin } from './DeliveryCenterPin';
 import { MovingWorkerWoman3D } from './MovingWorkerWoman3D';
 
 export interface Coordinates {
@@ -443,26 +444,28 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           }
         },
         zoomIn: () => {
-          if (!currentRegion) return;
-          mapRef.current?.animateToRegion(
-            {
-              ...currentRegion,
-              latitudeDelta: currentRegion.latitudeDelta / 2,
-              longitudeDelta: currentRegion.longitudeDelta / 2,
-            },
-            300
-          );
+          const base = currentRegionRef.current || currentRegion || initialRegion;
+          if (!base) return;
+          const next: Region = {
+            ...base,
+            latitudeDelta: Math.max(base.latitudeDelta / 2, 0.0008),
+            longitudeDelta: Math.max(base.longitudeDelta / 2, 0.0008),
+          };
+          setCurrentRegion(next);
+          currentRegionRef.current = next;
+          mapRef.current?.animateToRegion(next, 280);
         },
         zoomOut: () => {
-          if (!currentRegion) return;
-          mapRef.current?.animateToRegion(
-            {
-              ...currentRegion,
-              latitudeDelta: currentRegion.latitudeDelta * 2,
-              longitudeDelta: currentRegion.longitudeDelta * 2,
-            },
-            300
-          );
+          const base = currentRegionRef.current || currentRegion || initialRegion;
+          if (!base) return;
+          const next: Region = {
+            ...base,
+            latitudeDelta: Math.min(base.latitudeDelta * 2, 20),
+            longitudeDelta: Math.min(base.longitudeDelta * 2, 20),
+          };
+          setCurrentRegion(next);
+          currentRegionRef.current = next;
+          mapRef.current?.animateToRegion(next, 280);
         },
         animateToRegion: (region: Region, duration = 500) => {
           mapRef.current?.animateToRegion(region, duration);
@@ -492,12 +495,13 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
         effPartnerLat,
         effPartnerLng,
         fitPadding,
+        initialRegion,
       ]
     );
 
-    // Camera synchronization when destination coordinates change
+    // Camera synchronization when destination coordinates explicitly change (excludes picker pan completion)
     useEffect(() => {
-      if (!isMapReady || mode === 'tracking') return;
+      if (!isMapReady || mode === 'tracking' || mode === 'picker') return;
 
       const targetLat = isValidCoordinate(customerLat ?? NaN, customerLng ?? NaN)
         ? customerLat
@@ -702,8 +706,8 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           mapType="standard"
           userInterfaceStyle="light"
         >
-          {/* 1. Destination / Customer House Marker */}
-          {isValidCoordinate(effCustomerLat ?? NaN, effCustomerLng ?? NaN) && (
+          {/* 1. Destination / Customer House Marker (hidden in interactive picker mode where center pin is used) */}
+          {mode !== 'picker' && isValidCoordinate(effCustomerLat ?? NaN, effCustomerLng ?? NaN) && (
             <CustomerHomeMarker
               coordinate={{ latitude: effCustomerLat!, longitude: effCustomerLng! }}
               title={customerTitle}
@@ -822,30 +826,11 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
 
         {/* ─── FIXED CENTER PIN OVERLAY FOR ADDRESS PICKER ─── */}
         {(mode === 'picker' || showCenterPin) && (
-          <View style={styles.centerPinContainer} pointerEvents="none">
-            {centerPinLabel ? (
-              <View style={styles.centerPinBadge}>
-                <Text style={styles.centerPinBadgeText}>{centerPinLabel}</Text>
-              </View>
-            ) : null}
-
-            <Animated.View
-              style={[
-                styles.centerPinIconWrap,
-                { transform: [{ translateY: pinLiftAnim }] },
-              ]}
-            >
-              <Ionicons name="location" size={44} color={Colors.primary || '#2563EB'} />
-              <View style={styles.centerPinInnerDot} />
-            </Animated.View>
-
-            <Animated.View
-              style={[
-                styles.centerPinShadow,
-                { transform: [{ scale: shadowScaleAnim }] },
-              ]}
-            />
-          </View>
+          <DeliveryCenterPin
+            label={centerPinLabel}
+            pinLiftAnim={pinLiftAnim}
+            shadowScaleAnim={shadowScaleAnim}
+          />
         )}
 
         {/* ─── FLOATING ETA BADGE ─── */}
