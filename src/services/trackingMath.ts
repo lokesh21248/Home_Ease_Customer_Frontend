@@ -162,3 +162,11 @@ export function filterHeadingJitter(
   }
   return normalizeHeading(newHeading);
 }
+
+/** Recover from silent sockets even when STOMP reports CONNECTED. Only accepted frames count. */
+export function needsLocationRecovery(now: number, lastAcceptedWs: number | null,
+  lastPollStarted: number | null, connected: boolean, hasLocation: boolean, stale: boolean,
+  intervalMs: number): boolean {
+  if (lastPollStarted !== null && now - lastPollStarted < Math.max(3000, intervalMs)) return false;
+  return !connected || !hasLocation || stale || lastAcceptedWs === null || now - lastAcceptedWs >= 8000;
+}

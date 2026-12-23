@@ -42,6 +42,8 @@ export interface BookingRoute extends RouteResult {
   destination: LatLngCoordinate;
   /** The server served this from its cache (no new provider call). */
   cached: boolean;
+  stale?: boolean;
+  refreshAfterSeconds?: number;
 }
 
 /** Thrown by fetchBookingRoute; carries a classified, user-safe failure. */
@@ -135,6 +137,8 @@ export async function fetchBookingRoute(
     origin,
     destination,
     cached: Boolean(response.cached),
+    stale: response.stale === true,
+    refreshAfterSeconds: response.refreshAfterSeconds,
   };
 }
 

@@ -197,3 +197,81 @@ test('useLiveTracking stores routeFailure in ref for fresh callback checks', () 
   const jumpCheckIdx = applyBlock.indexOf('isSensibleGpsJump');
   assert.ok(seqAssignIdx > jumpCheckIdx && jumpCheckIdx > 0, 'lastSequenceRef must advance only after jump & timestamp validation pass');
 });
+
+test('recovery follows accepted WebSocket fixes and bounds fallback frequency', () => {
+  const { needsLocationRecovery } = require('../src/services/trackingMath.ts');
+  assert.equal(needsLocationRecovery(8000, 0, null, true, true, false, 5000), true);
+  assert.equal(needsLocationRecovery(7999, 0, null, true, true, false, 5000), false);
+  assert.equal(needsLocationRecovery(8000, 0, 5000, true, true, false, 5000), false);
+  assert.equal(needsLocationRecovery(8000, 7900, null, false, true, false, 5000), true);
+  assert.equal(needsLocationRecovery(8000, 7900, null, true, true, true, 5000), true);
+});
+
+test('Kalman marker reduces stationary noise without mutating the GPS input', () => {
+  const { MarkerKalman } = require('../src/services/trackingRecovery.ts');
+  const filter = new MarkerKalman();
+  const base = {lat:17.44, lng:78.38, bearing:90};
+  filter.update(base,1000,5,0);
+  let rawError = 0;
+  let markerError = 0;
+  for (let i=1; i<=20; ++i) {
+    const raw = Object.freeze({...base,lat:base.lat+(i%2 ? 1 : -1)*0.00005, bearing: 240});
+    const estimate = filter.update(raw, 1000+i*5000, 12, 0);
+    assert.equal(estimate.bearing,90);
+    rawError += Math.abs(raw.lat-base.lat);
+    markerError += Math.abs(estimate.lat-base.lat);
+  }
+  assert.ok(markerError < rawError/3);
+});
+
+test('moving marker follows turns, ignores late packets, and resets after gaps and reassignments', () => {
+  const { MarkerKalman } = require('../src/services/trackingRecovery.ts');
+  const filter = new MarkerKalman();
+  const a = {lat:17.44, lng:78.38, bearing:90};
+  const b = {lat:17.4405, lng:78.38, bearing:10};
+  filter.update(a,1000,7,0);
+  const estimate = filter.update(b,6000,7,11);
+  assert.ok(Math.abs(estimate.lat-b.lat) < 0.00002);
+  assert.equal(estimate.bearing,10);
+  assert.deepEqual(filter.update(a,4000,5,0),estimate);
+  assert.deepEqual(filter.update(a,36000,5,0),a);
+  filter.reset();
+  assert.deepEqual(filter.update(b,1000,10,0),b);
+});
+
+test('watchdog reconnects a silent socket only if REST has fresh evidence, with a cooldown', () => {
+  const { TrackingWatchdog } = require('../src/services/trackingRecovery.ts');
+  const watch = new TrackingWatchdog();
+  assert.equal(watch.shouldRestart(30000,null,true),false);
+  watch.connected(1000);
+  assert.equal(watch.shouldRestart(20000,null,true),false);
+  assert.equal(watch.shouldRestart(21000,null,false),false);
+  assert.equal(watch.shouldRestart(21000,15000,true),false);
+  assert.equal(watch.shouldRestart(35000,15000,true),true);
+  watch.disconnected();
+  assert.equal(watch.shouldRestart(99000,null,true),false);
+  watch.connected(40000);
+  assert.equal(watch.shouldRestart(94000,null,true),false);
+  assert.equal(watch.shouldRestart(95000,null,true),true);
+});
+
+test('repeated outbox delivery cannot roll state back or force a second refresh', () => {
+  const { TrackingWatchdog } = require('../src/services/trackingRecovery.ts');
+  const watch = new TrackingWatchdog();
+  assert.equal(watch.acceptRefresh('9007199254740992'),true);
+  assert.equal(watch.acceptRefresh('9007199254740992'),false);
+  assert.equal(watch.acceptRefresh('9007199254740993'),true);
+  assert.equal(watch.acceptRefresh('99'),false);
+  assert.equal(watch.acceptRefresh('malformed'),false);
+  watch.reset();
+  assert.equal(watch.acceptRefresh('1'),true);
+});
+
+test('sequence gate rejects invalid frames and missing sequence after first ordered point', () => {
+  const { acceptsSequence } = require('../src/services/trackingRecovery.ts');
+  assert.equal(acceptsSequence(undefined,null),true);
+  for (const n of [0,-1,1.5,undefined,null,'4',NaN,Infinity,3,2,Number.MAX_SAFE_INTEGER+1]) {
+    assert.equal(acceptsSequence(n,3),false);
+  }
+  assert.equal(acceptsSequence(4,3),true);
+});
