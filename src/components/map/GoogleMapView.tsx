@@ -130,6 +130,7 @@ export interface GoogleMapViewProps {
   isLiveConnected?: boolean;
   isGpsStale?: boolean;
   lastUpdateTimestamp?: number | null;
+  animationDurationHintMs?: number | null;
 
   /**
    * Viewport padding used when fitting worker + destination + route. Set `bottom` to the height of any panel
@@ -201,6 +202,7 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       isLiveConnected = true,
       isGpsStale = false,
       lastUpdateTimestamp,
+      animationDurationHintMs,
       fitPadding = DEFAULT_FIT_PADDING,
       showControls = false,
       showEtaBadge = false,
@@ -769,6 +771,7 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
                 isLive={Boolean(isLiveConnected && !isGpsStale)}
                 statusLabel={liveLabel(Boolean(isLiveConnected && !isGpsStale), lastUpdateTimestamp ?? null, Date.now())}
                 isGpsStale={isGpsStale}
+                animationDurationHintMs={animationDurationHintMs}
               />
             )}
 

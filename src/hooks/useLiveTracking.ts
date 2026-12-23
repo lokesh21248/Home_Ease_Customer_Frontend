@@ -37,7 +37,15 @@ import {
   type RouteFailure,
   type RouteFetchReason,
 } from '../services/routePolicy';
-import { acceptsSequence, MarkerKalman, TrackingWatchdog } from '../services/trackingRecovery';
+import {
+  acceptsAssignmentVersion,
+  acceptsSequence,
+  createTrackingDiagnostics,
+  formatTrackingStatusLabel,
+  MarkerKalman,
+  TrackingWatchdog,
+  type CustomerTrackingDiagnostics,
+} from '../services/trackingRecovery';
 import { trackingLifecycleManager } from '../services/TrackingLifecycleManager';
 
 export interface PartnerCoordinate {
@@ -96,12 +104,17 @@ export function useLiveTracking({
   const [trackingEnded, setTrackingEnded] = useState(false);
   const [lastUpdateTimestamp, setLastUpdateTimestamp] = useState<number | null>(null);
   const [isGpsStale, setIsGpsStale] = useState(false);
+  const [recommendedAnimationMs, setRecommendedAnimationMs] = useState<number | null>(null);
   /** Server-side tracking phase + partner device state (why there may be no location). */
   const [serverSnapshot, setServerSnapshot] = useState<TrackingSnapshot | null>(null);
   const serverSnapshotRef = useRef<TrackingSnapshot | null>(null);
   serverSnapshotRef.current = serverSnapshot;
   // Wall clock for display-only derivations (route age). Updated by the 5 s staleness timer, never in render.
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const diagnosticsRef = useRef<CustomerTrackingDiagnostics>(createTrackingDiagnostics());
+  const serverPollIntervalHintRef = useRef<number | null>(null);
+  const lastAssignmentVersionRef = useRef<string | null>(null);
+  const hadConnectedOnceRef = useRef(false);
 
   // ── refs: always-current values for callbacks that must not re-subscribe on every render ──
   const activeBookingIdRef = useRef(bookingId);
@@ -192,6 +205,7 @@ export function useLiveTracking({
       lastSegmentIndexRef.current = 0;
       setRoute(result);
       if (RELIABILITY_ENABLED && result.stale) {
+        diagnosticsRef.current.routeFallbacksUsed += 1;
         const failure = classifyRouteFailure({ code: 'ROUTING_PROVIDER_ERROR', retryAfterSeconds: result.refreshAfterSeconds });
         setRouteFailure(failure);
         failuresRef.current += 1;
@@ -261,7 +275,14 @@ export function useLiveTracking({
       // Cross-booking guard: a frame that names another booking is dropped.
       if (payload.bookingId && payload.bookingId !== expectedBookingId) return;
       if (RELIABILITY_ENABLED && payload.assignmentWorkerId && expectedWorkerRef.current &&
-          payload.assignmentWorkerId !== expectedWorkerRef.current) return;
+          payload.assignmentWorkerId !== expectedWorkerRef.current) {
+        diagnosticsRef.current.rejectedReassignmentFrames += 1;
+        return;
+      }
+      if (RELIABILITY_ENABLED && !acceptsAssignmentVersion(payload.assignmentVersion, lastAssignmentVersionRef.current)) {
+        diagnosticsRef.current.rejectedReassignmentFrames += 1;
+        return;
+      }
       if (RELIABILITY_ENABLED && payload.trackingActive === false &&
           ['ACCEPTED', 'CONFIRMED', 'SEARCHING'].includes(payload.status ?? '')) return;
       if (
@@ -274,12 +295,47 @@ export function useLiveTracking({
         endTracking();
         return;
       }
+      // Honor explicit server stale warnings / device GPS-off alerts immediately (even without new coords).
+      if (
+        payload.status === 'STALE_WARNING' ||
+        payload.status === 'STALE' ||
+        (payload.stale === true && (payload.deviceGpsState === 'GPS_DISABLED' || payload.deviceGpsState === 'PERMISSION_DENIED'))
+      ) {
+        diagnosticsRef.current.staleWarningsReceived += 1;
+        setIsGpsStale(true);
+        const nextDeviceState =
+          payload.deviceGpsState === 'OK' ||
+          payload.deviceGpsState === 'PERMISSION_DENIED' ||
+          payload.deviceGpsState === 'GPS_DISABLED' ||
+          payload.deviceGpsState === 'UNKNOWN'
+            ? payload.deviceGpsState
+            : null;
+        if (nextDeviceState) {
+          setServerSnapshot((prev) => prev
+            ? {
+                ...prev,
+                deviceGpsState: nextDeviceState,
+                phase: nextDeviceState === 'PERMISSION_DENIED'
+                  ? 'GPS_PERMISSION_DENIED'
+                  : nextDeviceState === 'GPS_DISABLED'
+                    ? 'LOCATION_UNAVAILABLE'
+                    : prev.phase,
+              }
+            : prev);
+        }
+        if (!isValidCoordinate(payload.latitude ?? payload.lat ?? NaN, payload.longitude ?? payload.lng ?? NaN)) {
+          return;
+        }
+      }
       const latitude = payload.latitude ?? payload.lat;
       const longitude = payload.longitude ?? payload.lng;
       if (payload.found === false || !isValidCoordinate(latitude ?? NaN, longitude ?? NaN)) return;
 
       if (RELIABILITY_ENABLED && (!trackingActiveRef.current || !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
-          !acceptsSequence(payload.sequenceNumber, lastSequenceRef.current))) return;
+          !acceptsSequence(payload.sequenceNumber, lastSequenceRef.current))) {
+        diagnosticsRef.current.rejectedDuplicateFrames += 1;
+        return;
+      }
       const rawTimestamp = RELIABILITY_ENABLED ? payload.timestamp :
         payload.timestamp ?? payload.serverTimestamp ?? payload.updatedAt;
       const parsedTimestamp = parseLocationTimestamp(rawTimestamp);
@@ -293,11 +349,15 @@ export function useLiveTracking({
           ? payload.sequenceNumber
           : null;
       if (incomingSeq !== null && lastSequenceRef.current !== null && incomingSeq <= lastSequenceRef.current) {
+        diagnosticsRef.current.rejectedDuplicateFrames += 1;
         return;
       }
 
       // Out-of-order / replayed / future-dated frames never overwrite a newer position.
-      if (!isAcceptableLocationTimestamp(timestamp, lastUpdateRef.current)) return;
+      if (!isAcceptableLocationTimestamp(timestamp, lastUpdateRef.current)) {
+        diagnosticsRef.current.rejectedDuplicateFrames += 1;
+        return;
+      }
 
       const previous = partnerRef.current;
       // Physically impossible jumps (GPS teleport) are discarded.
@@ -344,7 +404,22 @@ export function useLiveTracking({
           effectiveReceivedAt -= Math.max(0, receipt - timestamp);
         }
       }
-      const frameStale = isLocationStale(effectiveReceivedAt, now, GPS_STALE_MS);
+      const frameStale = payload.stale === true || isLocationStale(effectiveReceivedAt, now, GPS_STALE_MS);
+      if (frameStale) diagnosticsRef.current.rejectedStaleFrames += 1;
+
+      if (typeof payload.recommendedPollIntervalMs === 'number' && Number.isFinite(payload.recommendedPollIntervalMs)) {
+        serverPollIntervalHintRef.current = Math.max(3000, Math.min(7000, Math.round(payload.recommendedPollIntervalMs)));
+      }
+      if (typeof payload.recommendedAnimationMs === 'number' && Number.isFinite(payload.recommendedAnimationMs)) {
+        setRecommendedAnimationMs(Math.max(600, Math.min(1000, Math.round(payload.recommendedAnimationMs))));
+      }
+      if (RELIABILITY_ENABLED && typeof payload.assignmentVersion === 'string' && payload.assignmentVersion.trim()) {
+        lastAssignmentVersionRef.current = payload.assignmentVersion;
+      }
+      const latencyOrigin = parseLocationTimestamp(payload.serverTimestamp) ?? timestamp;
+      if (Number.isFinite(latencyOrigin) && now >= latencyOrigin && now - latencyOrigin < 300_000) {
+        diagnosticsRef.current.lastGpsToCustomerLatencyMs = Math.round(now - latencyOrigin);
+      }
 
       // The genuine device heading while moving. A stationary phone reports 0 / -1 and noisy fixes imply random
       // directions, so in those cases the last bearing is held: the marker never spins or snaps north.
@@ -432,9 +507,14 @@ export function useLiveTracking({
     lastUpdateRef.current = null;
     lastReceivedRef.current = null;
     lastSequenceRef.current = null;
+    lastAssignmentVersionRef.current = null;
+    serverPollIntervalHintRef.current = null;
     lastSegmentIndexRef.current = 0;
     lastSocketLocationAtRef.current = null;
     lastPollStartedRef.current = null;
+    diagnosticsRef.current = createTrackingDiagnostics();
+    hadConnectedOnceRef.current = false;
+    setRecommendedAnimationMs(null);
     setServerSnapshot(null);
     setPartnerPos(null);
     filter.reset();
@@ -457,6 +537,7 @@ export function useLiveTracking({
       lastUpdateRef.current = null;
       lastReceivedRef.current = null;
       lastSequenceRef.current = null;
+      lastAssignmentVersionRef.current = null;
       if (RELIABILITY_ENABLED) {
         lastSocketLocationAtRef.current = null;
         lastPollStartedRef.current = null;
@@ -489,6 +570,7 @@ export function useLiveTracking({
       lastUpdateRef.current = null;
       lastReceivedRef.current = null;
       lastSequenceRef.current = null;
+      lastAssignmentVersionRef.current = null;
       if (RELIABILITY_ENABLED) {
         lastSocketLocationAtRef.current = null;
         lastPollStartedRef.current = null;
@@ -708,6 +790,10 @@ export function useLiveTracking({
       onConnect: () => {
         if (cancelled) return;
         watchdog.connected(Date.now());
+        if (hadConnectedOnceRef.current) {
+          diagnosticsRef.current.wsRecoveries += 1;
+        }
+        hadConnectedOnceRef.current = true;
         if (RELIABILITY_ENABLED) {
           lastSocketLocationAtRef.current = null;
           onBookingEventRef.current?.({ type: 'BOOKING_STATE_REFRESH', bookingId: id });
@@ -733,12 +819,14 @@ export function useLiveTracking({
       onDisconnect: () => {
         if (cancelled) return;
         watchdog.disconnected();
+        diagnosticsRef.current.wsDisconnects += 1;
         setSocketConnected(false);
         setConnectionStatus('DISCONNECTED');
       },
       onWebSocketClose: () => {
         if (cancelled) return;
         watchdog.disconnected();
+        diagnosticsRef.current.wsDisconnects += 1;
         trackingSubRef.current = [];
         bookingSubRef.current = [];
         setSocketConnected(false);
@@ -841,9 +929,14 @@ export function useLiveTracking({
       const recover = () => {
         const stale = lastReceivedRef.current !== null &&
           isLocationStale(lastReceivedRef.current, Date.now(), GPS_STALE_MS);
+        const hint = serverPollIntervalHintRef.current;
+        const recoveryInterval = Math.min(hint ?? 5000, pollIntervalMs);
         if (needsLocationRecovery(Date.now(), lastSocketLocationAtRef.current,
             lastPollStartedRef.current, socketConnected, Boolean(partnerRef.current), stale,
-            Math.min(5000, pollIntervalMs))) void refreshLocation();
+            recoveryInterval)) {
+          diagnosticsRef.current.restFallbackActivations += 1;
+          void refreshLocation();
+        }
       };
       recover();
       const watchdog = setInterval(recover, 1000);
@@ -943,10 +1036,14 @@ export function useLiveTracking({
     );
   }, [trackingActive, route, partnerPos]);
 
-  // A route that keeps failing to refresh stops supporting an ETA after a while.
+  // A route that keeps failing to refresh or is explicitly marked stale/unavailable stops supporting an ETA.
   const routeTooOldForEta = Boolean(
-    route && ((RELIABILITY_ENABLED && (route.stale || isGpsStale || routeFailure)) ||
-      (routeFailure && nowMs - route.calculatedAtMs > ROUTE_POLICY.ETA_MAX_AGE_MS)),
+    route && (
+      route.etaAvailable === false ||
+      route.etaStale === true ||
+      (RELIABILITY_ENABLED && (route.stale || isGpsStale || routeFailure)) ||
+      (routeFailure && nowMs - route.calculatedAtMs > ROUTE_POLICY.ETA_MAX_AGE_MS)
+    ),
   );
 
   const etaSeconds = remaining?.status === 'ON_ROUTE' && !routeTooOldForEta ? remaining.remainingSeconds : null;
@@ -1001,8 +1098,16 @@ export function useLiveTracking({
   // One customer-facing sentence explaining why the road line / ETA may be missing (or null if all is well).
   const failureNotice =
     routeFailure && !(route && !routeFailure.fatal && routeFailure.code.startsWith('WORKER_LOCATION'))
-      ? routeFailure.message
-      : null;
+      ? (route?.staleNotice || routeFailure.message)
+      : (route?.stale ? route.staleNotice : null);
+  const trackingStatusLabel = formatTrackingStatusLabel({
+    connectionStatus,
+    isTravelActive: trackingActive,
+    hasPartnerLocation,
+    isGpsStale,
+    lastUpdateTimestamp,
+    nowMs,
+  });
   const routeNotice: string | null =
     !trackingActive || status === 'ARRIVED'
       ? null
@@ -1021,6 +1126,9 @@ export function useLiveTracking({
     hasPartnerLocation,
     isLiveConnected: socketConnected && trackingActive,
     connectionStatus,
+    trackingStatusLabel,
+    recommendedAnimationMs,
+    diagnostics: diagnosticsRef.current,
     trackingError,
     routeCoordinates,
     route,

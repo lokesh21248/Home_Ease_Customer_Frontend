@@ -43,6 +43,7 @@ export interface GoogleMapTrackerProps {
   onUserMapGesture?: () => void;
   routeCoordinates?: [number, number][] | LatLngCoordinate[];
   lastUpdateTimestamp?: number | null;
+  animationDurationHintMs?: number | null;
   status?: string;
   etaText?: string;
   distanceText?: string;
@@ -75,6 +76,7 @@ export const GoogleMapTracker = forwardRef<GoogleMapHandle, GoogleMapTrackerProp
       onUserMapGesture,
       routeCoordinates = [],
       lastUpdateTimestamp,
+      animationDurationHintMs,
       status = 'ACCEPTED',
       etaText,
       distanceText,
@@ -116,6 +118,7 @@ export const GoogleMapTracker = forwardRef<GoogleMapHandle, GoogleMapTrackerProp
         isLiveConnected={isLiveConnected}
         isGpsStale={isGpsStale}
         lastUpdateTimestamp={lastUpdateTimestamp}
+        animationDurationHintMs={animationDurationHintMs}
         showControls={showControls}
         showEtaBadge={showEtaBadge}
         onRecenterPress={onRecenterPress}

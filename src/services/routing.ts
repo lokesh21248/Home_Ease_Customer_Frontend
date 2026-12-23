@@ -43,6 +43,9 @@ export interface BookingRoute extends RouteResult {
   /** The server served this from its cache (no new provider call). */
   cached: boolean;
   stale?: boolean;
+  etaAvailable?: boolean;
+  etaStale?: boolean;
+  staleNotice?: string | null;
   refreshAfterSeconds?: number;
 }
 
@@ -138,6 +141,9 @@ export async function fetchBookingRoute(
     destination,
     cached: Boolean(response.cached),
     stale: response.stale === true,
+    etaAvailable: response.etaAvailable,
+    etaStale: response.etaStale === true,
+    staleNotice: response.staleNotice ?? null,
     refreshAfterSeconds: response.refreshAfterSeconds,
   };
 }

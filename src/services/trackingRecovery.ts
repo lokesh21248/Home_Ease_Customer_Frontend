@@ -70,3 +70,103 @@ export function acceptsSequence(value: unknown, last: number | null): boolean {
   if (value == null) return last === null;
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && (last === null || value > last);
 }
+
+/**
+ * Prevents frames from an earlier assignment generation from overwriting the current tracking session
+ * even when the same worker is reassigned to the booking.
+ */
+export function acceptsAssignmentVersion(incoming: unknown, last: string | null): boolean {
+  if (typeof incoming !== 'string' || !incoming.trim()) return true;
+  if (!last) return true;
+  return incoming === last;
+}
+
+const STAGE_RANK: Record<string, number> = {
+  REQUESTED: 10,
+  SEARCHING: 10,
+  WORKER_NOT_FOUND: 15,
+  CONFIRMED: 20,
+  ACCEPTED: 20,
+  ON_THE_WAY: 30,
+  ARRIVED: 40,
+  IN_PROGRESS: 50,
+  COMPLETED: 60,
+  CANCELLED: 70,
+};
+
+/**
+ * Monotonic booking stage guard so delayed/out-of-order outbox or WebSocket events can never
+ * reverse an already-advanced booking status (e.g. IN_PROGRESS -> ON_THE_WAY or COMPLETED -> ARRIVED).
+ */
+export function shouldAcceptBookingStageTransition(
+  currentStatus: string | null | undefined,
+  incomingStatus: string | null | undefined,
+): boolean {
+  if (!incomingStatus) return false;
+  const next = incomingStatus.toUpperCase();
+  if (!(next in STAGE_RANK)) return false;
+  if (!currentStatus) return true;
+  const curr = currentStatus.toUpperCase();
+  if (curr === next) return true;
+  // Reassignment can intentionally return a booking from ACCEPTED/ON_THE_WAY back to SEARCHING only via
+  // explicit authoritative refresh; normal event regression is blocked.
+  if (curr === 'COMPLETED' || curr === 'CANCELLED') return false;
+  if (!(curr in STAGE_RANK)) return true;
+  return STAGE_RANK[next] >= STAGE_RANK[curr];
+}
+
+/** Safe customer-facing status labels distinguishing WebSocket connectivity from worker GPS state. */
+export function formatTrackingStatusLabel(input: {
+  connectionStatus: 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'AUTH_ERROR';
+  isTravelActive: boolean;
+  hasPartnerLocation: boolean;
+  isGpsStale: boolean;
+  lastUpdateTimestamp: number | null;
+  nowMs?: number;
+}): string {
+  if (!input.isTravelActive) return '';
+  if (input.connectionStatus === 'CONNECTING' && !input.hasPartnerLocation) {
+    return 'Connecting to your professional';
+  }
+  if (input.connectionStatus === 'DISCONNECTED' || input.connectionStatus === 'AUTH_ERROR') {
+    return input.hasPartnerLocation ? 'Reconnecting' : 'Connecting to your professional';
+  }
+  if (!input.hasPartnerLocation) {
+    return 'Waiting for location update';
+  }
+  if (input.isGpsStale) {
+    if (input.lastUpdateTimestamp !== null) {
+      const ageSec = Math.max(0, Math.round(((input.nowMs ?? Date.now()) - input.lastUpdateTimestamp) / 1000));
+      return `Last updated ${ageSec} seconds ago`;
+    }
+    return 'Waiting for location update';
+  }
+  return 'Live tracking active';
+}
+
+/** Non-PII diagnostics counters (no JWTs, PINs, or precise GPS coordinates). */
+export interface CustomerTrackingDiagnostics {
+  wsDisconnects: number;
+  wsRecoveries: number;
+  restFallbackActivations: number;
+  rejectedDuplicateFrames: number;
+  rejectedStaleFrames: number;
+  rejectedReassignmentFrames: number;
+  staleWarningsReceived: number;
+  routeFallbacksUsed: number;
+  lastGpsToCustomerLatencyMs: number | null;
+}
+
+export function createTrackingDiagnostics(): CustomerTrackingDiagnostics {
+  return {
+    wsDisconnects: 0,
+    wsRecoveries: 0,
+    restFallbackActivations: 0,
+    rejectedDuplicateFrames: 0,
+    rejectedStaleFrames: 0,
+    rejectedReassignmentFrames: 0,
+    staleWarningsReceived: 0,
+    routeFallbacksUsed: 0,
+    lastGpsToCustomerLatencyMs: null,
+  };
+}

@@ -14,8 +14,9 @@ import {
   WORKER_SYMBOL_WIDTH,
   WORKER_SYMBOL_HEIGHT,
   WORKER_MARKER_JITTER_METERS,
-  smoothWorkerMotionDurationMs,
+  recommendedAnimationDurationMs,
 } from '../../services/workerMarkerMotion';
+import { filterHeadingJitter, shortestAngleDistance } from '../../services/trackingMath';
 
 // ─────────────────────────── Types ───────────────────────────────────────────
 
@@ -34,6 +35,7 @@ type Props = {
   serviceCategory?: string;
   isLive?: boolean;
   statusLabel?: string;
+  animationDurationHintMs?: number | null;
 };
 
 // ─────────────────────────── Maths ───────────────────────────────────────────
@@ -161,6 +163,7 @@ export const MovingWorkerWoman3D = memo(function MovingWorkerWoman3D({
   worker,
   isGpsStale = false,
   zIndex = 100,
+  animationDurationHintMs,
 }: Props) {
   // ── GPS interpolation ──────────────────────────────────────────────────────
   const animatedCoordinate = useRef(
@@ -173,15 +176,25 @@ export const MovingWorkerWoman3D = memo(function MovingWorkerWoman3D({
   ).current;
   const markerRef = useRef<any>(null);
   const last = useRef<WorkerFix>(worker);
+  const smoothedBearingRef = useRef<number>(
+    typeof worker.heading === 'number' && Number.isFinite(worker.heading)
+      ? normalize(worker.heading)
+      : 0,
+  );
   const stopWalkingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [walking, setWalking] = useState(false);
   const [walkPhase, setWalkPhase] = useState(0);
   const [snapshotUpdates, setSnapshotUpdates] = useState(true);
 
-  const bearing =
+  const rawBearing =
     typeof worker.heading === 'number' && Number.isFinite(worker.heading)
       ? normalize(worker.heading)
-      : 0;
+      : smoothedBearingRef.current;
+  // Shortest-arc heading step with stationary deadband (prevents 359° -> 1° wraparound snaps).
+  const filteredBearing = filterHeadingJitter(smoothedBearingRef.current, rawBearing, walking ? 5 : 0, 3);
+  const shortestDelta = shortestAngleDistance(smoothedBearingRef.current, filteredBearing);
+  const bearing = normalize(smoothedBearingRef.current + shortestDelta);
+  smoothedBearingRef.current = bearing;
 
   // Change walking pose only while a genuine GPS transition is being animated.
   useEffect(() => {
@@ -226,7 +239,11 @@ export const MovingWorkerWoman3D = memo(function MovingWorkerWoman3D({
       incomingFix.timestampMs != null && last.current.timestampMs != null
         ? incomingFix.timestampMs - last.current.timestampMs
         : undefined;
-    const duration = smoothWorkerMotionDurationMs(gap);
+    const duration = recommendedAnimationDurationMs(
+      animationDurationHintMs,
+      gap,
+      process.env.EXPO_PUBLIC_TRACKING_RELIABILITY_ENABLED === 'true',
+    );
     const next = { latitude: incomingFix.latitude, longitude: incomingFix.longitude };
     if (Platform.OS === 'android') {
       const nativeMarker = markerRef.current?._component ?? markerRef.current;
@@ -250,7 +267,7 @@ export const MovingWorkerWoman3D = memo(function MovingWorkerWoman3D({
     setWalking(true);
     if (stopWalkingRef.current) clearTimeout(stopWalkingRef.current);
     stopWalkingRef.current = setTimeout(() => setWalking(false), duration);
-  }, [latitude, longitude, heading, timestampMs, isGpsStale, animatedCoordinate]);
+  }, [latitude, longitude, heading, timestampMs, isGpsStale, animatedCoordinate, animationDurationHintMs]);
 
   useEffect(() => () => {
     if (stopWalkingRef.current) clearTimeout(stopWalkingRef.current);
