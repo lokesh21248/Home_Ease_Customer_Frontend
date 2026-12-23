@@ -194,7 +194,10 @@ export const MovingWorkerWoman3D = memo(function MovingWorkerWoman3D({
   const filteredBearing = filterHeadingJitter(smoothedBearingRef.current, rawBearing, walking ? 5 : 0, 3);
   const shortestDelta = shortestAngleDistance(smoothedBearingRef.current, filteredBearing);
   const bearing = normalize(smoothedBearingRef.current + shortestDelta);
-  smoothedBearingRef.current = bearing;
+
+  useEffect(() => {
+    smoothedBearingRef.current = bearing;
+  }, [bearing]);
 
   // Change walking pose only while a genuine GPS transition is being animated.
   useEffect(() => {

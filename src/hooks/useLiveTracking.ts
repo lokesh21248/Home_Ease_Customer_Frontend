@@ -295,12 +295,16 @@ export function useLiveTracking({
         endTracking();
         return;
       }
-      // Honor explicit server stale warnings / device GPS-off alerts immediately (even without new coords).
-      if (
+      // Honor explicit server stale warnings from both core (:8080) and tracking-service (:8082) immediately
+      // without letting old coordinates overwrite state or waiting for the 30s local staleness timer.
+      const isStaleWarning =
+        payload.type === 'TRACKING_STALE_WARNING' ||
         payload.status === 'STALE_WARNING' ||
         payload.status === 'STALE' ||
-        (payload.stale === true && (payload.deviceGpsState === 'GPS_DISABLED' || payload.deviceGpsState === 'PERMISSION_DENIED'))
-      ) {
+        payload.trackingStatus === 'STALE_WARNING' ||
+        payload.trackingStatus === 'STALE' ||
+        (payload.stale === true && (payload.deviceGpsState === 'GPS_DISABLED' || payload.deviceGpsState === 'PERMISSION_DENIED'));
+      if (isStaleWarning) {
         diagnosticsRef.current.staleWarningsReceived += 1;
         setIsGpsStale(true);
         const nextDeviceState =
@@ -323,9 +327,7 @@ export function useLiveTracking({
               }
             : prev);
         }
-        if (!isValidCoordinate(payload.latitude ?? payload.lat ?? NaN, payload.longitude ?? payload.lng ?? NaN)) {
-          return;
-        }
+        return;
       }
       const latitude = payload.latitude ?? payload.lat;
       const longitude = payload.longitude ?? payload.lng;
@@ -454,6 +456,18 @@ export function useLiveTracking({
       setHasPartnerLocation(true);
       setLastUpdateTimestamp(effectiveReceivedAt);
       setIsGpsStale(frameStale);
+      if (!frameStale) {
+        setServerSnapshot((prev) => (
+          prev && (
+            prev.deviceGpsState === 'GPS_DISABLED' ||
+            prev.deviceGpsState === 'PERMISSION_DENIED' ||
+            prev.phase === 'LOCATION_UNAVAILABLE' ||
+            prev.phase === 'GPS_PERMISSION_DENIED'
+          )
+            ? { ...prev, deviceGpsState: 'OK', phase: 'PARTNER_EN_ROUTE', live: true }
+            : prev
+        ));
+      }
 
       if (RELIABILITY_ENABLED && frameStale) return;
 
@@ -746,6 +760,16 @@ export function useLiveTracking({
           ['ACCEPTED', 'CONFIRMED', 'SEARCHING'].includes(event.status)) return;
       trackingLifecycleManager.processRemoteEvent(id, event);
 
+      if (
+        event.type === 'TRACKING_STALE_WARNING' ||
+        event.status === 'STALE_WARNING' ||
+        event.status === 'STALE' ||
+        event.trackingStatus === 'STALE_WARNING' ||
+        event.trackingStatus === 'STALE'
+      ) {
+        if (trackingActiveRef.current) applyLocation(event, id, 'WS');
+        return;
+      }
       const hasCoords = isValidCoordinate(
         event.latitude ?? event.lat ?? NaN,
         event.longitude ?? event.lng ?? NaN,

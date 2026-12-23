@@ -180,10 +180,34 @@ test('useLiveTracking and routing propagate etaAvailable, etaStale, staleNotice,
   assert.match(hookSrc, /route\.etaAvailable === false/);
   assert.match(hookSrc, /route\.etaStale === true/);
   assert.match(hookSrc, /STALE_WARNING/);
+  assert.match(hookSrc, /TRACKING_STALE_WARNING/);
+  assert.match(hookSrc, /trackingStatus === 'STALE_WARNING'/);
   assert.match(hookSrc, /acceptsAssignmentVersion/);
   assert.match(hookSrc, /formatTrackingStatusLabel/);
 
   const trackScreenSrc = fs.readFileSync(path.join(root, 'app/booking/track/[id].tsx'), 'utf8');
   assert.match(trackScreenSrc, /shouldAcceptBookingStageTransition/);
   assert.match(trackScreenSrc, /trackingStatusLabel/);
+});
+
+test('Customer TrackingLifecycleManager never resurrects STOPPED session or closes on stale warnings', () => {
+  const { TrackingLifecycleManager } = loadTs('src/services/TrackingLifecycleManager.ts');
+  const mgr = TrackingLifecycleManager.getInstance();
+  const id = 'booking-regression-lifecycle';
+  mgr.clearSession(id);
+  mgr.markTravelling(id);
+  assert.equal(mgr.getState(id), 'ACTIVE');
+
+  // Stale warnings from either backend must keep session ACTIVE
+  mgr.processRemoteEvent(id, { type: 'TRACKING_STALE_WARNING', status: 'ON_THE_WAY', trackingStatus: 'STALE_WARNING', trackingActive: false });
+  assert.equal(mgr.getState(id), 'ACTIVE');
+  mgr.processRemoteEvent(id, { status: 'STALE_WARNING', stale: true });
+  assert.equal(mgr.getState(id), 'ACTIVE');
+
+  // Once STOPPED (IN_PROGRESS/COMPLETED/CANCELLED), a late ON_THE_WAY event must not resurrect ACTIVE
+  mgr.stopTracking(id, 'IN_PROGRESS');
+  assert.equal(mgr.getState(id), 'STOPPED');
+  mgr.processRemoteEvent(id, { type: 'WORKER_ON_THE_WAY', status: 'ON_THE_WAY' });
+  assert.equal(mgr.getState(id), 'STOPPED');
+  mgr.clearSession(id);
 });

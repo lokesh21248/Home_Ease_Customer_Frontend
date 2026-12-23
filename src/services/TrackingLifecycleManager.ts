@@ -185,6 +185,16 @@ export class TrackingLifecycleManager {
     if (!bookingId || !rawEvent) return;
 
     const eventType = rawEvent.type || rawEvent.status;
+    // Stale GPS warnings are informational; never permanently terminate the tracking session for them.
+    if (
+      eventType === 'TRACKING_STALE_WARNING' ||
+      rawEvent.status === 'STALE_WARNING' ||
+      rawEvent.status === 'STALE' ||
+      rawEvent.trackingStatus === 'STALE_WARNING' ||
+      rawEvent.trackingStatus === 'STALE'
+    ) {
+      return;
+    }
     const isStopped =
       eventType === 'WORKER_ARRIVED' ||
       eventType === 'ARRIVED' ||
@@ -201,7 +211,8 @@ export class TrackingLifecycleManager {
     } else if (isStopped) {
       this.stopTracking(bookingId, eventType);
     } else if (eventType === 'WORKER_ON_THE_WAY' || eventType === 'ON_THE_WAY') {
-      if (this.sessionStates.get(bookingId) !== 'ARRIVED') {
+      const current = this.sessionStates.get(bookingId);
+      if (current !== 'ARRIVED' && current !== 'STOPPED') {
         this.markTravelling(bookingId);
       }
     }
