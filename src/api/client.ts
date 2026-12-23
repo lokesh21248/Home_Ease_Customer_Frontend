@@ -1763,6 +1763,7 @@ export interface BookingRouteResponse {
   calculatedAtEpochMs: number;
   cached: boolean;
   refreshAfterSeconds: number;
+  stale?: boolean;
 }
 
 export interface TrackingLocationUpdateRequest {
@@ -1892,7 +1893,7 @@ export const trackingApi = {
   ): Promise<BookingRouteResponse> => {
     const headers = await getAuthHeaders(true, bookingId);
     const res = await fetchWithTimeout(
-      `${TRACKING_BASE_URL}/tracking/${encodeURIComponent(bookingId)}/route?reason=${reason}`,
+      `${TRACKING_BASE_URL}/tracking/${encodeURIComponent(bookingId)}/route?reason=${reason}${process.env.EXPO_PUBLIC_TRACKING_RELIABILITY_ENABLED === 'true' ? '&allowStale=true' : ''}`,
       { headers, signal },
       12000,
     );

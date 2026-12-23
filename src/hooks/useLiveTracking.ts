@@ -18,6 +18,7 @@ import {
 } from '../services/routing';
 import {
   isAcceptableLocationTimestamp,
+  needsLocationRecovery,
   isLocationStale,
   isSensibleGpsJump,
   parseLocationTimestamp,
@@ -62,6 +63,7 @@ interface UseLiveTrackingProps {
 }
 
 /** Same live window as the server (homeease.tracking.live-window-seconds). */
+const RELIABILITY_ENABLED = process.env.EXPO_PUBLIC_TRACKING_RELIABILITY_ENABLED === 'true';
 const GPS_STALE_MS = 30_000;
 const SNAPSHOT_POLL_MS = 20_000;
 const isFinalStatus = (s?: string) => s === 'COMPLETED' || s === 'CANCELLED';
@@ -118,6 +120,9 @@ export function useLiveTracking({
   const lastSegmentIndexRef = useRef<number>(0);
   /** Timestamp of the last location message received over WebSocket. */
   const lastSocketLocationAtRef = useRef<number | null>(null);
+  const lastPollStartedRef = useRef<number | null>(null);
+  const expectedWorkerRef = useRef(workerId);
+  expectedWorkerRef.current = workerId;
 
   const policyRef = useRef(initialRoutePolicyState());
   /** Last route outcome written to the log, so only changes are logged. */
@@ -180,6 +185,14 @@ export function useLiveTracking({
       routeRef.current = result;
       lastSegmentIndexRef.current = 0;
       setRoute(result);
+      if (RELIABILITY_ENABLED && result.stale) {
+        const failure = classifyRouteFailure({ code: 'ROUTING_PROVIDER_ERROR', retryAfterSeconds: result.refreshAfterSeconds });
+        setRouteFailure(failure);
+        failuresRef.current += 1;
+        policy.hasRoute = true;
+        policy.retryNotBefore = Date.now() + backoffMs(failuresRef.current, failure.retryAfterSeconds);
+        return;
+      }
       setRouteFailure(null);
       failuresRef.current = 0;
       policy.hasRoute = true;
@@ -222,6 +235,7 @@ export function useLiveTracking({
   // ───────────────────────── incoming location ─────────────────────────
 
   const endTracking = useCallback(() => {
+    if (RELIABILITY_ENABLED) trackingActiveRef.current = false;
     setTrackingEnded(true);
     cancelRouteWork();
     pollAbortRef.current?.abort();
@@ -240,6 +254,8 @@ export function useLiveTracking({
       if (expectedBookingId !== activeBookingIdRef.current) return;
       // Cross-booking guard: a frame that names another booking is dropped.
       if (payload.bookingId && payload.bookingId !== expectedBookingId) return;
+      if (RELIABILITY_ENABLED && payload.assignmentWorkerId && expectedWorkerRef.current &&
+          payload.assignmentWorkerId !== expectedWorkerRef.current) return;
       if (
         payload.status === 'TRACKING_ENDED' ||
         payload.status === 'ARRIVED' ||
@@ -330,6 +346,7 @@ export function useLiveTracking({
       partnerRef.current = next;
       lastUpdateRef.current = timestamp;
       lastReceivedRef.current = effectiveReceivedAt;
+      if (RELIABILITY_ENABLED && source === 'WS' && !frameStale) lastSocketLocationAtRef.current = now;
       setPartnerPos(next);
       setHasPartnerLocation(true);
       setLastUpdateTimestamp(effectiveReceivedAt);
@@ -386,6 +403,7 @@ export function useLiveTracking({
     lastSequenceRef.current = null;
     lastSegmentIndexRef.current = 0;
     lastSocketLocationAtRef.current = null;
+    lastPollStartedRef.current = null;
     setServerSnapshot(null);
     setPartnerPos(null);
     setHasPartnerLocation(false);
@@ -406,6 +424,13 @@ export function useLiveTracking({
       lastUpdateRef.current = null;
       lastReceivedRef.current = null;
       lastSequenceRef.current = null;
+      if (RELIABILITY_ENABLED) {
+        lastSocketLocationAtRef.current = null;
+        lastPollStartedRef.current = null;
+        authBlockedRef.current = false;
+        setTrackingError(null);
+        cancelRouteWork();
+      }
       lastSegmentIndexRef.current = 0;
       policyRef.current = initialRoutePolicyState();
       setPartnerPos(null);
@@ -415,7 +440,7 @@ export function useLiveTracking({
       setLastUpdateTimestamp(null);
       setIsGpsStale(false);
     }
-  }, [bookingId, status]);
+  }, [bookingId, status, cancelRouteWork]);
 
   const previousWorkerIdRef = useRef<string | null | undefined>(workerId);
   useEffect(() => {
@@ -429,6 +454,13 @@ export function useLiveTracking({
       lastUpdateRef.current = null;
       lastReceivedRef.current = null;
       lastSequenceRef.current = null;
+      if (RELIABILITY_ENABLED) {
+        lastSocketLocationAtRef.current = null;
+        lastPollStartedRef.current = null;
+        authBlockedRef.current = false;
+        setTrackingError(null);
+        cancelRouteWork();
+      }
       lastSegmentIndexRef.current = 0;
       policyRef.current = initialRoutePolicyState();
       setPartnerPos(null);
@@ -514,6 +546,8 @@ export function useLiveTracking({
 
   // ───────────────────────── server tracking phase (why location may be missing) ─────────────────────────
 
+  const snapshotSocketConnected = RELIABILITY_ENABLED && socketConnected;
+
   useEffect(() => {
     if (!bookingId || !trackingActive) {
       setServerSnapshot(null);
@@ -521,18 +555,40 @@ export function useLiveTracking({
     }
     let cancelled = false;
     const controller = new AbortController();
+    let inFlight = false;
     const load = async () => {
+      if (RELIABILITY_ENABLED && inFlight) return;
+      inFlight = true;
+      try {
       const snap = await trackingApi.getTrackingSnapshot(bookingId, controller.signal);
-      if (!cancelled && snap && snap.bookingId === bookingId) setServerSnapshot(snap);
+      if (!cancelled && snap && snap.bookingId === bookingId) {
+        setServerSnapshot(snap);
+        if (RELIABILITY_ENABLED && snap.bookingStatus && isTerminalForTravel(snap.bookingStatus) &&
+            trackingActiveRef.current) {
+          endTracking();
+          onBookingEventRef.current?.({ bookingId, status: snap.bookingStatus });
+        }
+      }
+      } finally { inFlight = false; }
     };
     void load();
-    const timer = setInterval(() => void load(), SNAPSHOT_POLL_MS);
+    const timer = setInterval(() => {
+      if (!RELIABILITY_ENABLED || !snapshotSocketConnected ||
+          lastSocketLocationAtRef.current === null || Date.now() - lastSocketLocationAtRef.current >= 8000) {
+        void load();
+      }
+    }, RELIABILITY_ENABLED ? 10000 : SNAPSHOT_POLL_MS);
+    const healthyTimer = RELIABILITY_ENABLED ? setInterval(() => {
+      if (snapshotSocketConnected && lastSocketLocationAtRef.current !== null &&
+          Date.now() - lastSocketLocationAtRef.current < 8000) void load();
+    }, SNAPSHOT_POLL_MS) : null;
     return () => {
       cancelled = true;
       controller.abort();
       clearInterval(timer);
+      if (healthyTimer !== null) clearInterval(healthyTimer);
     };
-  }, [bookingId, trackingActive]);
+  }, [bookingId, trackingActive, endTracking, snapshotSocketConnected]);
 
   // ───────────────────────── single shared STOMP connection ─────────────────────────
 
@@ -557,6 +613,8 @@ export function useLiveTracking({
       if (!event || typeof event !== 'object') return;
       if (event.bookingId && event.bookingId !== id) return; // another booking's frame
 
+      if (RELIABILITY_ENABLED && event.assignmentWorkerId && expectedWorkerRef.current &&
+          event.assignmentWorkerId !== expectedWorkerRef.current) return;
       trackingLifecycleManager.processRemoteEvent(id, event);
 
       const hasCoords = isValidCoordinate(
@@ -565,7 +623,7 @@ export function useLiveTracking({
       );
       const isLocationFrame = hasCoords && (!event.type || event.type === 'WORKER_LOCATION_UPDATED');
       if (isLocationFrame) {
-        lastSocketLocationAtRef.current = Date.now();
+        if (!RELIABILITY_ENABLED) lastSocketLocationAtRef.current = Date.now();
         if (trackingActiveRef.current) applyLocation(event, id, 'WS');
         return;
       }
@@ -688,6 +746,7 @@ export function useLiveTracking({
     const id = activeBookingIdRef.current;
     if (!id || !trackingActiveRef.current || pollInFlightRef.current || authBlockedRef.current) return;
     pollInFlightRef.current = true;
+    lastPollStartedRef.current = Date.now();
     const controller = new AbortController();
     pollAbortRef.current = controller;
     try {
@@ -716,6 +775,18 @@ export function useLiveTracking({
   // socket has been silent. This avoids a duplicate HTTP request for every valid real-time GPS frame.
   useEffect(() => {
     if (!trackingActive) return;
+    if (RELIABILITY_ENABLED) {
+      const recover = () => {
+        const stale = lastReceivedRef.current !== null &&
+          isLocationStale(lastReceivedRef.current, Date.now(), GPS_STALE_MS);
+        if (needsLocationRecovery(Date.now(), lastSocketLocationAtRef.current,
+            lastPollStartedRef.current, socketConnected, Boolean(partnerRef.current), stale,
+            Math.min(5000, pollIntervalMs))) void refreshLocation();
+      };
+      recover();
+      const watchdog = setInterval(recover, 1000);
+      return () => clearInterval(watchdog);
+    }
     void refreshLocation();
     const interval = Math.max(3000, pollIntervalMs);
     const timer = setInterval(() => {
@@ -731,6 +802,11 @@ export function useLiveTracking({
       pollAbortRef.current?.abort();
     };
   }, [trackingActive, socketConnected, isGpsStale, refreshLocation, pollIntervalMs]);
+
+  useEffect(() => {
+    if (!RELIABILITY_ENABLED) return;
+    return () => { pollAbortRef.current?.abort(); };
+  }, [bookingId, trackingActive, workerId]);
 
   // Re-evaluate the route on a 7-second timer (updates ETA and route while moving or stationary).
   useEffect(() => {
@@ -803,7 +879,8 @@ export function useLiveTracking({
 
   // A route that keeps failing to refresh stops supporting an ETA after a while.
   const routeTooOldForEta = Boolean(
-    route && routeFailure && nowMs - route.calculatedAtMs > ROUTE_POLICY.ETA_MAX_AGE_MS,
+    route && ((RELIABILITY_ENABLED && (route.stale || isGpsStale || routeFailure)) ||
+      (routeFailure && nowMs - route.calculatedAtMs > ROUTE_POLICY.ETA_MAX_AGE_MS)),
   );
 
   const etaSeconds = remaining?.status === 'ON_ROUTE' && !routeTooOldForEta ? remaining.remainingSeconds : null;

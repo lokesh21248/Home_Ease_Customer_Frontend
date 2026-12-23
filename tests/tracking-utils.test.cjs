@@ -197,3 +197,12 @@ test('useLiveTracking stores routeFailure in ref for fresh callback checks', () 
   const jumpCheckIdx = applyBlock.indexOf('isSensibleGpsJump');
   assert.ok(seqAssignIdx > jumpCheckIdx && jumpCheckIdx > 0, 'lastSequenceRef must advance only after jump & timestamp validation pass');
 });
+
+test('recovery follows accepted WebSocket fixes and bounds fallback frequency', () => {
+  const { needsLocationRecovery } = require('../src/services/trackingMath.ts');
+  assert.equal(needsLocationRecovery(8000, 0, null, true, true, false, 5000), true);
+  assert.equal(needsLocationRecovery(7999, 0, null, true, true, false, 5000), false);
+  assert.equal(needsLocationRecovery(8000, 0, 5000, true, true, false, 5000), false);
+  assert.equal(needsLocationRecovery(8000, 7900, null, false, true, false, 5000), true);
+  assert.equal(needsLocationRecovery(8000, 7900, null, true, true, true, 5000), true);
+});
