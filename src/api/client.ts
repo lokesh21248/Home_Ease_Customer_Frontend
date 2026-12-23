@@ -1789,6 +1789,7 @@ export const trackingApi = {
     const res = await fetchWithTimeout(
       `${TRACKING_BASE_URL}/tracking/latest/${encodeURIComponent(bookingId)}`,
       { headers, signal },
+      process.env.EXPO_PUBLIC_TRACKING_RELIABILITY_ENABLED === 'true' ? 4500 : undefined,
     );
     if (!res.ok) {
       throw new ApiError(res.status, `Unable to load tracking location (HTTP ${res.status})`);
