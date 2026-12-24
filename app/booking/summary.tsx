@@ -34,20 +34,15 @@ import {
 import { useCart, PaymentMethod } from '../../src/context/CartContext';
 import { formatReadableDuration, normalizeDurationOptions } from '../../src/services/durationPricing';
 import { useUserLocation } from '../../src/hooks/useUserLocation';
-import { useWallet } from '../../src/hooks/useWallet';
 import { isPlaceholderCoordinate, sendBookingAddressToBackend } from '../../src/services/locationService';
 import { isValidCoordinate } from '../../src/services/coordinates';
 import { useAuth } from '../../src/context/AuthContext';
 import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
 import { Colors, Typography, Spacing, BorderRadius } from '../../src/constants/theme';
 import { Users, AlertTriangle, ArrowLeft, ArrowRight, Banknote, CalendarDays, CheckCircle2,
-  CreditCard, Landmark, MapPin, Pencil, Smartphone, Tag, User, Wallet, Zap } from 'lucide-react-native';
+  MapPin, Pencil, Tag, User, Wallet, Zap } from 'lucide-react-native';
 
 const PAYMENT_METHODS: { id: PaymentMethod; label: string; icon: typeof Wallet }[] = [
-  { id: 'WALLET', label: 'HomeEase Wallet', icon: Wallet },
-  { id: 'UPI', label: 'UPI / GPay / PhonePe', icon: Smartphone },
-  { id: 'CARD', label: 'Credit / Debit Card', icon: CreditCard },
-  { id: 'NET_BANKING', label: 'Net Banking', icon: Landmark },
   { id: 'COD', label: 'Cash on delivery', icon: Banknote },
 ];
 
@@ -114,7 +109,6 @@ export default function SummaryScreen() {
     clearCart,
   } = useCart();
   const userLoc = useUserLocation();
-  const { balance, deductMoney } = useWallet();
 
   const isSubmittingRef = useRef(false);
   const idempotencyKeyRef = useRef<string>(generateUUID());
@@ -463,8 +457,8 @@ export default function SummaryScreen() {
       Alert.alert('Contact details required', 'Enter your name and 10-digit mobile number.');
       return;
     }
-    if (guest && cart.paymentMethod && cart.paymentMethod !== 'COD') {
-      Alert.alert('Choose cash on delivery', 'Guest booking supports cash on delivery.');
+    if (cart.paymentMethod && cart.paymentMethod !== 'COD') {
+      Alert.alert('Choose cash on delivery', 'Online payments are temporarily unavailable. Review cash on delivery before placing your booking.');
       setPaymentMethod('COD');
       return;
     }
@@ -687,7 +681,6 @@ export default function SummaryScreen() {
         ).toFixed(2)
       );
       const cartConfirmedSubtotalQuote = Number((serverQuote?.baseSubtotal ?? cart.subtotal).toFixed(2));
-      const authoritativeTotalPayable = Number((serverQuote?.totalPayable ?? cart.total).toFixed(2));
 
       const payload: BookingRequest = {
         serviceId,
@@ -707,7 +700,7 @@ export default function SummaryScreen() {
         userLocation: isForFriend
           ? `${targetAddressLine}, ${targetCity} (${targetPincode})`
           : `${targetAddressLine}, ${targetCity}`,
-        paymentMethod: cart.paymentMethod || 'COD',
+        paymentMethod: 'COD' as const,
         pincode: targetPincode,
         addressId: !guest && !isForFriend && cart.selectedAddress?.id ? cart.selectedAddress.id : undefined,
         isForFriend: Boolean(isForFriend),
@@ -807,20 +800,6 @@ export default function SummaryScreen() {
         }
       }
 
-      if (cart.paymentMethod === 'WALLET') {
-        if (balance < authoritativeTotalPayable) {
-          Alert.alert(
-            'Insufficient Wallet Balance',
-            `Your wallet balance is ₹${balance.toLocaleString('en-IN')}, but total payable is ₹${authoritativeTotalPayable.toLocaleString('en-IN')}. Please top up your wallet or select another payment method.`,
-            [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Top Up Wallet', onPress: () => router.push('/profile/wallet') },
-            ]
-          );
-          return;
-        }
-      }
-
       if (CUSTOMER_AUTH_ENABLED) await ensureGuestSession();
       if (!guest && !isForFriend && cart.selectedAddress) {
         sendBookingAddressToBackend({
@@ -868,7 +847,7 @@ export default function SummaryScreen() {
             ? `${targetAddressLine}, ${targetCity} (${targetPincode})`
             : `${targetAddressLine}, ${targetCity}`,
           pincode: targetPincode,
-          paymentMethod: cart.paymentMethod || 'COD',
+          paymentMethod: 'COD' as const,
           ...(cart.bookingType === 'SCHEDULED' ? { scheduledDate, timeSlot: slotText } : {}),
           ...(cart.coupon ? { couponCode: cart.coupon.code } : {}),
           expectedPricingVersion: serverQuote?.pricingVersion ?? expectedPricingVersion,
@@ -905,18 +884,6 @@ export default function SummaryScreen() {
           holdId: cart.activeHold?.holdId,
           lockToken: cart.activeHold?.lockToken,
         });
-      }
-
-      // Deduct authoritative total payable (including GST) from wallet if paid via WALLET
-      if (cart.paymentMethod === 'WALLET') {
-        try {
-          await deductMoney(
-            authoritativeTotalPayable,
-            `Booking #${booking.bookingId.slice(-6).toUpperCase()}`
-          );
-        } catch (walletErr) {
-          console.warn('[BookingSummary] Wallet deduction warning:', walletErr);
-        }
       }
 
       // Ensure bookingId exists before clearing cart and moving to success screen
@@ -1485,8 +1452,7 @@ export default function SummaryScreen() {
 
         {/* Payment Method */}
         <SectionCard title="Payment method" icon={Wallet}>
-          {PAYMENT_METHODS.filter(method => !guest || method.id === 'COD').map((method) => {
-            const isWallet = method.id === 'WALLET';
+          {PAYMENT_METHODS.map((method) => {
             const isSelected = cart.paymentMethod === method.id;
             return (
               <Pressable
@@ -1504,13 +1470,6 @@ export default function SummaryScreen() {
                   <Text style={[styles.paymentLabel, isSelected && styles.paymentLabelSelected]}>
                     {method.label}
                   </Text>
-                  {isWallet && (
-                    <View style={{ backgroundColor: '#ECFDF5', paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 6 }}>
-                      <Text style={{ fontFamily: Typography.fontFamily.semiBold, fontSize: 10, color: '#059669' }}>
-                        ₹{balance.toLocaleString('en-IN')}
-                      </Text>
-                    </View>
-                  )}
                 </View>
                 <View style={[styles.radio, isSelected && styles.radioSelected]}>
                   {isSelected && <View style={styles.radioDot} />}
