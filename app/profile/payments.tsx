@@ -15,7 +15,6 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
-import { useWallet } from '../../src/hooks/useWallet';
 
 interface PaymentOption {
   id: string;
@@ -27,34 +26,6 @@ interface PaymentOption {
 
 const PAYMENT_OPTIONS: PaymentOption[] = [
   {
-    id: 'wallet',
-    name: 'HomeEase Wallet',
-    desc: 'Instant 1-click checkout & refunds',
-    icon: '👛',
-    iconBg: '#EFF6FF',
-  },
-  {
-    id: 'upi',
-    name: 'UPI',
-    desc: 'Manage your UPI',
-    icon: '📱',
-    iconBg: '#EFF6FF',
-  },
-  {
-    id: 'card',
-    name: 'Credit / Debit Card',
-    desc: 'Add or manage cards',
-    icon: '💳',
-    iconBg: '#F0FDF4',
-  },
-  {
-    id: 'netbanking',
-    name: 'Net Banking',
-    desc: 'Add bank account',
-    icon: '🏦',
-    iconBg: '#FFF7ED',
-  },
-  {
     id: 'cod',
     name: 'Cash on Delivery',
     desc: 'Pay at your doorstep',
@@ -65,14 +36,9 @@ const PAYMENT_OPTIONS: PaymentOption[] = [
 
 export default function PaymentsScreen() {
   const insets = useSafeAreaInsets();
-  const { balance } = useWallet();
 
   const handleSelect = (option: PaymentOption) => {
-    if (option.id === 'wallet') {
-      router.push('/profile/wallet');
-      return;
-    }
-    Alert.alert(option.name, `${option.desc} functionality is active.`);
+    Alert.alert(option.name, 'Pay your service partner after the service. Online payments are unavailable.');
   };
 
   return (
@@ -104,13 +70,6 @@ export default function PaymentsScreen() {
             <View style={styles.infoCol}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Text style={styles.name}>{item.name}</Text>
-                {item.id === 'wallet' && (
-                  <View style={{ backgroundColor: '#ECFDF5', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 6 }}>
-                    <Text style={{ fontFamily: Typography.fontFamily.bold, fontSize: 11, color: '#059669' }}>
-                      ₹{balance.toLocaleString('en-IN')}
-                    </Text>
-                  </View>
-                )}
               </View>
               <Text style={styles.desc}>{item.desc}</Text>
             </View>
