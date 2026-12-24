@@ -1687,18 +1687,28 @@ export const TRACKING_WS_URL = gateway.socket;
 export interface TrackingLocationResponse {
   bookingId?: string;
   found?: boolean;
+  assignmentWorkerId?: string;
+  assignmentVersion?: string;
   latitude?: number;
   longitude?: number;
   heading?: number;
   lat?: number;
   lng?: number;
+  rawLat?: number;
+  rawLng?: number;
   bearing?: number;
   speed?: number;
   accuracy?: number;
   sequenceNumber?: number;
+  clientSequence?: number;
   serverTimestamp?: number | string;
   responseServerTimeMs?: number;
   ageSeconds?: number;
+  fresh?: boolean;
+  stale?: boolean;
+  deviceGpsState?: string;
+  recommendedPollIntervalMs?: number;
+  recommendedAnimationMs?: number;
   status?: string;
   trackingActive?: boolean;
   updatedAt?: string;
@@ -1764,6 +1774,9 @@ export interface BookingRouteResponse {
   cached: boolean;
   refreshAfterSeconds: number;
   stale?: boolean;
+  etaAvailable?: boolean;
+  etaStale?: boolean;
+  staleNotice?: string | null;
 }
 
 export interface TrackingLocationUpdateRequest {

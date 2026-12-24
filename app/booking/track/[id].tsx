@@ -43,6 +43,7 @@ import { GoogleMapTracker } from '../../../src/components/map/GoogleMapTracker';
 import { TrackingMapControls } from '../../../src/components/map/TrackingMapControls';
 import { GoogleMapHandle } from '../../../src/components/map/GoogleMapView';
 import { useLiveTracking } from '../../../src/hooks/useLiveTracking';
+import { shouldAcceptBookingStageTransition } from '../../../src/services/trackingRecovery';
 import { useCustomerLocation } from '../../../src/hooks/useCustomerLocation';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../../src/constants/theme';
 import { isValidCoordinate } from '../../../src/services/coordinates';
@@ -182,6 +183,9 @@ export default function TrackingScreen() {
     }
   }, [booking?.status, servicePin, isFetchingPin, fetchServicePin]);
 
+  // Mirror current booking status in a ref so delayed socket events never trigger duplicate PIN calls.
+  const bookingStatusRef = useRef<string | undefined>(booking?.status);
+  bookingStatusRef.current = booking?.status;
   // Booking lifecycle events (ARRIVED, SERVICE_STARTED, ...) arrive on the SINGLE socket owned by
   // useLiveTracking. Reactive update: immediately reflect lifecycle changes in local state without delay.
   const handleBookingEvent = useCallback(
@@ -192,16 +196,25 @@ export default function TrackingScreen() {
         eventStatus === 'WORKER_ARRIVED' ||
         event.type === 'WORKER_ARRIVED'
       ) {
+        if (!shouldAcceptBookingStageTransition(bookingStatusRef.current, 'ARRIVED')) {
+          return;
+        }
+        const alreadyArrived = bookingStatusRef.current === 'ARRIVED';
         if (id) TrackingLifecycleManager.getInstance().markArrived(id);
-        setBooking((prev) => (prev ? { ...prev, status: 'ARRIVED' } : null));
-        void fetchServicePin();
+        setBooking((prev) => {
+          if (!prev || !shouldAcceptBookingStageTransition(prev.status, 'ARRIVED')) return prev;
+          return { ...prev, status: 'ARRIVED' };
+        });
+        if (!alreadyArrived) {
+          void fetchServicePin();
+        }
       } else if (
         eventStatus === 'IN_PROGRESS' ||
         eventStatus === 'SERVICE_STARTED' ||
         event.type === 'SERVICE_STARTED'
       ) {
         if (id) TrackingLifecycleManager.getInstance().stopTracking(id, 'IN_PROGRESS');
-        setBooking((prev) => (prev ? { ...prev, status: 'IN_PROGRESS' } : null));
+        setBooking((prev) => (prev && shouldAcceptBookingStageTransition(prev.status, 'IN_PROGRESS') ? { ...prev, status: 'IN_PROGRESS' } : prev));
         setServicePin(null);
       } else if (
         eventStatus === 'COMPLETED' ||
@@ -209,7 +222,7 @@ export default function TrackingScreen() {
         event.type === 'SERVICE_COMPLETED'
       ) {
         if (id) TrackingLifecycleManager.getInstance().stopTracking(id, 'COMPLETED');
-        setBooking((prev) => (prev ? { ...prev, status: 'COMPLETED' } : null));
+        setBooking((prev) => (prev && shouldAcceptBookingStageTransition(prev.status, 'COMPLETED') ? { ...prev, status: 'COMPLETED' } : prev));
       } else if (
         eventStatus === 'CANCELLED' ||
         eventStatus === 'BOOKING_CANCELLED' ||
@@ -217,10 +230,10 @@ export default function TrackingScreen() {
         (event.type === 'BOOKING_TRACKING_STOPPED' && (eventStatus.includes('CANCEL') || event.status === 'CANCELLED'))
       ) {
         if (id) TrackingLifecycleManager.getInstance().stopTracking(id, 'CANCELLED');
-        setBooking((prev) => (prev ? { ...prev, status: 'CANCELLED' } : null));
+        setBooking((prev) => (prev && shouldAcceptBookingStageTransition(prev.status, 'CANCELLED') ? { ...prev, status: 'CANCELLED' } : prev));
       } else if (eventStatus === 'WORKER_ON_THE_WAY' || eventStatus === 'ON_THE_WAY') {
         if (id) TrackingLifecycleManager.getInstance().markTravelling(id);
-        setBooking((prev) => (prev ? { ...prev, status: 'ON_THE_WAY' } : null));
+        setBooking((prev) => (prev && shouldAcceptBookingStageTransition(prev.status, 'ON_THE_WAY') ? { ...prev, status: 'ON_THE_WAY' } : prev));
       } else if (
         eventStatus === 'EXTENSION_REQUESTED' ||
         eventStatus === 'EXTENSION_APPROVED' ||
@@ -341,6 +354,8 @@ export default function TrackingScreen() {
     partnerPos,
     hasPartnerLocation,
     isLiveConnected,
+    trackingStatusLabel,
+    recommendedAnimationMs,
     trackingError,
     isGpsStale,
     routeCoordinates,
@@ -591,12 +606,12 @@ export default function TrackingScreen() {
         }
         return {
           title: 'Partner En Route',
-          // Only a real, route-derived ETA is ever shown; otherwise say why it is missing.
+          // Only a real, route-derived ETA is ever shown; otherwise show the live/recovery state.
           desc:
             etaSeconds !== null
               ? `Arriving in approximately ${etaText}`
-              : routeNotice || 'Live tracking active',
-          badgeColor: '#10B981',
+              : routeNotice || trackingStatusLabel || 'Live tracking active',
+          badgeColor: isLiveConnected ? '#10B981' : '#F59E0B',
         };
       case 'ARRIVED':
         return {
@@ -629,7 +644,7 @@ export default function TrackingScreen() {
           badgeColor: '#3B82F6',
         };
     }
-  }, [booking, bookingError, hasPartnerLocation, isGpsStale, etaText, etaSeconds, routeNotice]);
+  }, [booking, bookingError, hasPartnerLocation, isGpsStale, etaText, etaSeconds, routeNotice, trackingStatusLabel, isLiveConnected]);
 
   // =========================================================================
   // 1. CANCELLED STATE: No live tracking map. Clean status with refund info.
@@ -1398,6 +1413,7 @@ export default function TrackingScreen() {
             routeCoordinates={routeCoordinates}
             fitPadding={mapFitPadding}
             lastUpdateTimestamp={lastUpdateTimestamp}
+            animationDurationHintMs={recommendedAnimationMs}
             status={booking?.status || 'SEARCHING'}
             etaText={etaText}
             distanceText={distanceText}
@@ -1490,6 +1506,7 @@ export default function TrackingScreen() {
                 bottom: Math.max(mapFitPadding.bottom, 92),
               }}
               lastUpdateTimestamp={lastUpdateTimestamp}
+            animationDurationHintMs={recommendedAnimationMs}
               status={booking?.status || 'SEARCHING'}
               etaText={etaText}
               distanceText={distanceText}

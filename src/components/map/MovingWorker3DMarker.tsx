@@ -24,6 +24,7 @@ export interface MovingWorker3DMarkerProps {
   statusLabel?: string;
   isLive?: boolean;
   isGpsStale?: boolean;
+  animationDurationHintMs?: number | null;
 }
 
 export const MovingWorker3DMarker: React.FC<MovingWorker3DMarkerProps> = memo(
@@ -35,6 +36,7 @@ export const MovingWorker3DMarker: React.FC<MovingWorker3DMarkerProps> = memo(
     statusLabel,
     isLive = false,
     isGpsStale = false,
+    animationDurationHintMs,
   }) {
     const fix: WorkerFix = {
       latitude: worker.latitude,
@@ -52,6 +54,7 @@ export const MovingWorker3DMarker: React.FC<MovingWorker3DMarkerProps> = memo(
         statusLabel={statusLabel}
         isLive={isLive}
         isGpsStale={isGpsStale}
+        animationDurationHintMs={animationDurationHintMs}
       />
     );
   }
