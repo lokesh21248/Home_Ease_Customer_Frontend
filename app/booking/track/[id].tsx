@@ -2604,24 +2604,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#EFF6FF',
     marginLeft: 8,
   },
-  devSimulateBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    backgroundColor: '#F5F3FF',
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-    borderColor: '#DDD6FE',
-    marginBottom: 14,
-    gap: 6,
-  },
-  devSimulateBtnText: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: 12,
-    color: '#7C3AED',
-  },
 
   // Timeline
   timelineContainer: {

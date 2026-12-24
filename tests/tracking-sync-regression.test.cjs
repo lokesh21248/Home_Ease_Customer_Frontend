@@ -247,3 +247,14 @@ test('arrival PIN rejects another booking, a different stage or a late result af
   await read;
   assert.equal(results.length, 3);
 });
+
+test('servicePersonTrackingService enforces <=50m accuracy, m/s speed, genuine device timestamps, and no devSimulate styles remain', () => {
+  const svcSrc = fs.readFileSync(path.join(root, 'src/services/servicePersonTrackingService.ts'), 'utf8');
+  assert.match(svcSrc, /coords\.accuracy <= 50/);
+  assert.doesNotMatch(svcSrc, /coords\.speed \* 3\.6/);
+  assert.doesNotMatch(svcSrc, /timestamp:\s*Date\.now\(\)/);
+  assert.match(svcSrc, /timestamp:\s*deviceTimestamp/);
+
+  const trackScreenSrc = fs.readFileSync(path.join(root, 'app/booking/track/[id].tsx'), 'utf8');
+  assert.doesNotMatch(trackScreenSrc, /devSimulateBtn/);
+});
