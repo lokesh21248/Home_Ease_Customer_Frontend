@@ -211,3 +211,39 @@ test('Customer TrackingLifecycleManager never resurrects STOPPED session or clos
   assert.equal(mgr.getState(id), 'STOPPED');
   mgr.clearSession(id);
 });
+
+test('a failed arrival PIN read waits for retry and parallel requests share one call', async () => {
+  const { createArrivalPinReader } = loadTs('src/services/arrivalPin.ts');
+  let calls = 0;
+  const results = [];
+  const reader = createArrivalPinReader('b1', async () => {
+    if (++calls === 1) throw Error('unavailable');
+    return { bookingId: 'b1', status: 'ARRIVED', pinCode: '0123' };
+  }, result => results.push(result));
+  await Promise.all([reader.read(), reader.read()]);
+  assert.equal(calls, 1);
+  assert.equal(results[0].failed, true);
+  await reader.read();
+  await reader.read();
+  assert.equal(calls, 2);
+  assert.equal(results[1].pin, '0123');
+});
+
+test('arrival PIN rejects another booking, a different stage or a late result after cancellation', async () => {
+  const { createArrivalPinReader } = loadTs('src/services/arrivalPin.ts');
+  const results = [];
+  for (const fields of [{bookingId:'b2'}, {status:'CANCELLED'}, {pinCode:'****'}]) {
+    const reader = createArrivalPinReader('b1', async () => ({
+      bookingId:'b1', status:'ARRIVED', pinCode:'1234', ...fields
+    }), result => results.push(result));
+    await reader.read();
+  }
+  assert.ok(results.length === 3 && results.every(r => r.failed && !r.pin));
+  const pending = createArrivalPinReader('b1', async () => ({
+    bookingId:'b1', status:'ARRIVED', pinCode:'1234'
+  }), result => results.push(result));
+  const read = pending.read();
+  pending.close();
+  await read;
+  assert.equal(results.length, 3);
+});
