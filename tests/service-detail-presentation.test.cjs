@@ -25,13 +25,13 @@ const {
   getServiceScope,
 } = require('../src/services/servicePresentation.ts');
 
-test('service hero prefers configured banner, falls back to thumbnail, deduplicates URLs, rejects fake URLs', () => {
+test('service hero prioritizes original service photograph over promotional banner, deduplicates URLs, rejects fake URLs', () => {
   assert.deepEqual(
     getServiceImageUris(
       {
         bannerImageUrl: ' https://cdn.homeease.test/banner.jpg ',
         bannerImage: 'https://cdn.homeease.test/banner.jpg',
-        imageUrl: 'https://cdn.homeease.test/thumb.jpg',
+        imageUrl: 'https://cdn.homeease.test/photo.jpg',
         galleryImages: [
           { imageUrl: 'https://cdn.homeease.test/gallery.jpg' },
           { imageUrl: 'https://cdn.homeease.test/other-banner.jpg', isBanner: true },
@@ -41,15 +41,15 @@ test('service hero prefers configured banner, falls back to thumbnail, deduplica
       'javascript:alert(1)'
     ),
     [
+      'https://cdn.homeease.test/photo.jpg',
+      'https://cdn.homeease.test/gallery.jpg',
       'https://cdn.homeease.test/banner.jpg',
       'https://cdn.homeease.test/other-banner.jpg',
-      'https://cdn.homeease.test/thumb.jpg',
-      'https://cdn.homeease.test/gallery.jpg',
     ]
   );
   assert.deepEqual(
-    getServiceImageUris({ bannerImageUrl: '   ', imageUrl: 'https://cdn.homeease.test/thumb.jpg' }),
-    ['https://cdn.homeease.test/thumb.jpg']
+    getServiceImageUris({ bannerImageUrl: 'https://cdn.homeease.test/banner.jpg', imageUrl: '   ' }),
+    ['https://cdn.homeease.test/banner.jpg']
   );
   assert.deepEqual(getServiceImageUris(undefined, 'https://cdn.homeease.test/route.jpg'), [
     'https://cdn.homeease.test/route.jpg',
@@ -138,12 +138,23 @@ test('service details screen renders full contained banner, separate scope secti
   assert.match(source, /handleToggleAddToCart/);
   assert.match(source, /t\('bookNow'\)/);
 
-  // Verify screen order: hero -> title/description -> duration -> included -> excluded -> notes
+  // Verify screen order: hero -> title -> price -> description -> duration -> included -> excluded -> notes
   const heroIdx = source.indexOf('<ServiceHeroImage');
   const titleIdx = source.indexOf('styles.serviceTitle}>{serviceTitle}');
+  const priceIdx = source.indexOf('styles.statsRow');
+  const descIdx = source.indexOf('styles.description}>{description}');
   const durationIdx = source.indexOf("t('selectServiceDuration')");
   const includedIdx = source.indexOf('testID="whats-included-section"');
   const excludedIdx = source.indexOf('testID="whats-not-included-section"');
   const notesIdx = source.indexOf('testID="notes-policy-section"');
-  assert.ok(heroIdx > 0 && titleIdx > heroIdx && durationIdx > titleIdx && includedIdx > durationIdx && excludedIdx > includedIdx && notesIdx > excludedIdx);
+  assert.ok(
+    heroIdx > 0 &&
+      titleIdx > heroIdx &&
+      priceIdx > titleIdx &&
+      descIdx > priceIdx &&
+      durationIdx > descIdx &&
+      includedIdx > durationIdx &&
+      excludedIdx > includedIdx &&
+      notesIdx > excludedIdx
+  );
 });

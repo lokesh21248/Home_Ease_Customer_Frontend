@@ -38,13 +38,14 @@ export function getServiceBannerHeight(screenWidth: number, aspectRatio: number)
 
 export function getServiceImageUris(service?: ServicePresentation, routeImage?: string): string[] {
   const gallery = service?.galleryImages ?? [];
+  // Prioritize the clean original service photograph over promotional banner images.
   const candidates = [
+    service?.imageUrl,
+    ...gallery.filter((item) => item && !item.isBanner).map((item) => item.imageUrl),
+    routeImage,
     service?.bannerImageUrl,
     service?.bannerImage,
     ...gallery.filter((item) => item?.isBanner).map((item) => item.imageUrl),
-    service?.imageUrl,
-    ...gallery.filter((item) => !item?.isBanner).map((item) => item.imageUrl),
-    routeImage,
   ];
   const valid = candidates
     .filter((value): value is string => typeof value === 'string')
