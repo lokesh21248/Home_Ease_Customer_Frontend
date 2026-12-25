@@ -7,6 +7,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { CUSTOMER_AUTH_ENABLED } from '../config/features';
 import { authApi, userApi, AuthResponse, UserProfile, STORAGE_KEYS, isJwtTokenExpired } from '../api/client';
+import type { OtpChannel, OtpSendResponse } from '../api/client';
 import { queryClient } from '../query/queryClient';
 
 interface AuthState {
@@ -18,8 +19,8 @@ interface AuthState {
 }
 
 interface AuthContextValue extends AuthState {
-  sendOtp: (phone: string) => Promise<void>;
-  verifyOtp: (phone: string, otp: string) => Promise<{ isNewUser: boolean; data: AuthResponse }>;
+  sendOtp: (phone: string, channel?: OtpChannel) => Promise<OtpSendResponse>;
+  verifyOtp: (phone: string, otp: string, channel?: OtpChannel, otpId?: string) => Promise<{ isNewUser: boolean; data: AuthResponse }>;
   completeRegistration: (fullName: string, phone: string, email?: string) => Promise<void>;
   bypassLogin: (phone?: string) => Promise<void>;
   ensureGuestSession: () => Promise<void>;
@@ -101,18 +102,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try { await task; } finally { guestInFlight.current = null; }
   }, [state.isAuthenticated, state.token]);
 
-  const sendOtp = useCallback(async (phone: string) => {
-    await authApi.sendOtp(phone);
+  const sendOtp = useCallback(async (phone: string, channel: OtpChannel = 'sms') => {
+    return await authApi.sendOtp(phone, channel);
   }, []);
 
   const verifyOtp = useCallback(
-    async (phone: string, otp: string): Promise<{ isNewUser: boolean; data: AuthResponse }> => {
-      const data = await authApi.verifyOtp(phone, otp);
+    async (phone: string, otp: string, channel: OtpChannel = 'sms', otpId?: string): Promise<{ isNewUser: boolean; data: AuthResponse }> => {
+      const data = await authApi.verifyOtp(phone, otp, channel, otpId);
 
       // The server creates a CUSTOMER record during OTP verification.
       // A new customer can book immediately; completing a display-name profile
       // is optional and must not block their verified JWT session.
-      if (!data.token || data.token.split('.').length !== 3 || isJwtTokenExpired(data.token) || !data.userId) {
+      if (!data.token || data.token.split('.').length !== 3 || isJwtTokenExpired(data.token) || !data.userId || data.role === 'ADMIN') {
         throw new Error('Phone verification did not return a valid customer session.');
       }
       // Persist only a validated authenticated session; no demo identity.

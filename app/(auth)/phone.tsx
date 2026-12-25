@@ -2,7 +2,7 @@
  * Phone Entry Screen — Pronto-style "Login to Pronto" screen.
  */
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -21,6 +21,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { authApi, type OtpChannel } from '../../src/api/client';
 import { useAuth } from '../../src/context/AuthContext';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
 import { getHeaderTopPadding } from '../../src/constants/layout';
@@ -36,6 +37,13 @@ export default function PhoneScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [focused, setFocused] = useState(false);
+  const [whatsappAvailable, setWhatsappAvailable] = useState(false);
+  const sending = useRef(false);
+  useEffect(() => {
+    let active = true;
+    authApi.whatsappAvailable().then((result) => { if (active) setWhatsappAvailable(result.available === true); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const inputRef = useRef<TextInputInstance | null>(null);
   const shakeAnim = useRef(new Animated.Value(0)).current;
 
@@ -50,7 +58,7 @@ export default function PhoneScreen() {
 
   const validate = (): boolean => {
     const digits = phone.replace(/\D/g, '');
-    if (digits.length !== 10) {
+    if (!/^[6-9]\d{9}$/.test(digits)) {
       setError('Please enter a valid 10-digit mobile number');
       shake();
       return false;
@@ -59,24 +67,25 @@ export default function PhoneScreen() {
     return true;
   };
 
-  const handleSendOtp = async () => {
-    if (!validate() || loading) return;
+  const handleSendOtp = async (channel: OtpChannel = 'sms') => {
+    if (sending.current || !validate()) return;
+    sending.current = true;
     setLoading(true);
     try {
       const fullPhone = `${COUNTRY_CODE}${phone.replace(/\D/g, '')}`;
-      await sendOtp(fullPhone);
+      const sent = await sendOtp(fullPhone, channel);
+      if (channel === 'whatsapp' && !sent?.otpId) throw new Error('Unable to start WhatsApp verification. Try again.');
       router.push({
         pathname: '/(auth)/otp',
-        params: { phone: fullPhone, ...(bookingResume ? { returnTo: 'booking-summary' } : {}) },
+        params: { phone: fullPhone, channel, otpId: sent?.otpId || '', ...(bookingResume ? { returnTo: 'booking-summary' } : {}) },
       });
     } catch (err: any) {
       setError(err?.message || 'Unable to send OTP. Please try again.');
     } finally {
+      sending.current = false;
       setLoading(false);
     }
   };
-
-  const isValid = phone.replace(/\D/g, '').length === 10;
 
   return (
     <View style={styles.container}>
@@ -133,7 +142,7 @@ export default function PhoneScreen() {
                 onFocus={() => setFocused(true)}
                 onBlur={() => setFocused(false)}
                 returnKeyType="done"
-                onSubmitEditing={handleSendOtp}
+                onSubmitEditing={() => { if (!whatsappAvailable) void handleSendOtp('sms'); }}
                 maxLength={10}
               />
             </Pressable>
@@ -143,7 +152,7 @@ export default function PhoneScreen() {
           {/* Direct Login Button */}
           <TouchableOpacity
             style={styles.sendBtn}
-            onPress={handleSendOtp}
+            onPress={() => handleSendOtp(whatsappAvailable ? 'whatsapp' : 'sms')}
             disabled={loading}
             activeOpacity={0.85}
           >
@@ -157,12 +166,20 @@ export default function PhoneScreen() {
                 <ActivityIndicator color="#fff" />
               ) : (
                 <Text style={styles.sendBtnText}>
-                  Send Verification Code
+                  {whatsappAvailable ? 'Send code via WhatsApp' : 'Send Verification Code'}
                 </Text>
               )}
             </LinearGradient>
           </TouchableOpacity>
 
+          {whatsappAvailable && (
+            <>
+              <TouchableOpacity accessibilityRole="button" disabled={loading} onPress={() => handleSendOtp('sms')} style={{ padding: 16, alignItems: 'center' }}>
+                <Text style={{ color: '#2563EB', fontWeight: '600' }}>Send code via SMS instead</Text>
+              </TouchableOpacity>
+              <Text style={styles.footerText}>By choosing WhatsApp, you request a one-time login message to this number.</Text>
+            </>
+          )}
           <Text style={styles.footerText}>
             No separate registration is required to book. Verify your phone and continue.
           </Text>

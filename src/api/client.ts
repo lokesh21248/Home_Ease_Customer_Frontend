@@ -42,9 +42,12 @@ export interface AuthResponse {
   role: string;
 }
 
+export type OtpChannel = 'sms' | 'whatsapp';
+
 export interface OtpSendResponse {
   message: string;
   otpId: string;
+  resendAfterSeconds?: number;
   status: string;
 }
 
@@ -745,16 +748,17 @@ export async function apiRequest<T>(
 export const authApi = {
   createGuestSession: (): Promise<AuthResponse> =>
     request('/auth/guest-session', { method: 'POST' }, false),
-  sendOtp: (phoneNumber: string): Promise<OtpSendResponse> =>
-    request('/auth/otp/send', {
+  whatsappAvailable: (): Promise<{ available: boolean }> => request('/auth/whatsapp/status', {}, false),
+  sendOtp: (phoneNumber: string, channel: OtpChannel = 'sms'): Promise<OtpSendResponse> =>
+    request(channel === 'whatsapp' ? '/auth/whatsapp/send' : '/auth/otp/send', {
       method: 'POST',
-      body: JSON.stringify({ phoneNumber }),
+      body: JSON.stringify(channel === 'whatsapp' ? { phoneNumber, consent: true } : { phoneNumber }),
     }, false),
 
-  verifyOtp: async (phoneNumber: string, otpCode: string): Promise<AuthResponse> => {
-    const raw: any = await request('/auth/otp/verify', {
+  verifyOtp: async (phoneNumber: string, otpCode: string, channel: OtpChannel = 'sms', otpId?: string): Promise<AuthResponse> => {
+    const raw: any = await request(channel === 'whatsapp' ? '/auth/whatsapp/verify' : '/auth/otp/verify', {
       method: 'POST',
-      body: JSON.stringify({ phoneNumber, otp: otpCode, otpCode }),
+      body: JSON.stringify(channel === 'whatsapp' ? { phoneNumber, otpCode, otpId } : { phoneNumber, otp: otpCode, otpCode }),
     }, false);
 
     const envelope = raw?.data ?? raw;
