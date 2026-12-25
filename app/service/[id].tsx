@@ -39,9 +39,73 @@ import {
 import { useServiceDetail } from '../../src/hooks/useServiceDetail';
 import { BookingProgressBar } from '../../src/components/common/BookingProgressBar';
 import { useLanguage } from '../../src/i18n';
+import {
+  DEFAULT_SERVICE_IMAGE_ASPECT_RATIO,
+  getServiceImageUris,
+  getServiceScope,
+  serviceImageAspectRatio,
+  type ScopeTask,
+} from '../../src/services/servicePresentation';
 
 const PRIMARY_BLUE = '#155EEF';
 const WISHLIST_STORAGE_KEY = '@homeease/wishlist_ids';
+
+function ServiceHeroImage({ uris, title }: { uris: string[]; title: string }) {
+  const [imageIndex, setImageIndex] = useState(0);
+  const [aspectRatio, setAspectRatio] = useState(DEFAULT_SERVICE_IMAGE_ASPECT_RATIO);
+  const uri = uris[imageIndex];
+
+  return (
+    <View style={[styles.heroWrap, { aspectRatio }]}>
+      {uri ? (
+        <Image
+          key={uri}
+          source={{ uri }}
+          style={styles.heroImage}
+          contentFit="contain"
+          contentPosition="center"
+          transition={200}
+          accessible
+          accessibilityLabel={title}
+          onLoad={({ source }) => setAspectRatio(serviceImageAspectRatio(source.width, source.height))}
+          onError={() => {
+            setAspectRatio(DEFAULT_SERVICE_IMAGE_ASPECT_RATIO);
+            setImageIndex((current) => current === imageIndex ? current + 1 : current);
+          }}
+        />
+      ) : (
+        <View style={styles.heroPlaceholder}>
+          <Ionicons name="construct-outline" size={52} color={PRIMARY_BLUE} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+function ServiceScopeList({
+  title, tasks, included, emptyLabel,
+}: {
+  title: string; tasks: ScopeTask[]; included: boolean; emptyLabel: string;
+}) {
+  return (
+    <View style={styles.scopeGroup}>
+      <Text style={styles.scopeHeading}>{title}</Text>
+      {tasks.length ? tasks.map((task) => (
+        <View key={task.title} style={styles.featureRow}>
+          <Ionicons
+            name={included ? 'checkmark-circle' : 'close-circle-outline'}
+            size={19}
+            color={included ? '#16A34A' : '#64748B'}
+          />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.featureTitle}>{task.title}</Text>
+            {task.description ? <Text style={styles.stepDesc}>{task.description}</Text> : null}
+          </View>
+        </View>
+      )) : <Text style={styles.stepDesc}>{emptyLabel}</Text>}
+    </View>
+  );
+}
 
 export default function ServiceDetailsScreen() {
   const { id, name, image } = useLocalSearchParams<{
@@ -69,7 +133,6 @@ export default function ServiceDetailsScreen() {
     refetch,
   } = useServiceDetail(serviceId || undefined);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'included' | 'notes'>('overview');
   const [isSaved, setIsSaved] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [selectedDuration, setSelectedDuration] = useState<ServiceDurationItem | null>(null);
@@ -279,25 +342,11 @@ export default function ServiceDetailsScreen() {
     serviceDetail?.shortDescription?.trim() || serviceDetail?.subtitle?.trim() || '';
   const description = serviceDetail?.description?.trim() || '';
 
-  const heroImageUri = useMemo(() => {
-    const candidates = [
-      serviceDetail?.bannerImageUrl,
-      serviceDetail?.bannerImage,
-      serviceDetail?.imageUrl,
-      typeof image === 'string' ? image : '',
-    ];
-    for (const c of candidates) {
-      const trimmed = (c || '').trim();
-      if (
-        trimmed &&
-        (trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
-        !trimmed.includes('example.com')
-      ) {
-        return trimmed;
-      }
-    }
-    return '';
-  }, [serviceDetail, image]);
+  const heroImageUris = useMemo(
+    () => getServiceImageUris(serviceDetail, typeof image === 'string' ? image : undefined),
+    [serviceDetail, image]
+  );
+  const serviceScope = useMemo(() => getServiceScope(serviceDetail), [serviceDetail]);
 
   const intervalComputedPrice = useMemo(() => {
     if (durations.length > 0 || !selectedIntervalMinutes || !serviceDetail) return null;
@@ -509,21 +558,12 @@ export default function ServiceDetailsScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 110 + Math.max(insets.bottom, 16) }}
       >
-        {/* Hero Media */}
-        <View style={styles.heroWrap}>
-          {heroImageUri ? (
-            <Image
-              source={{ uri: heroImageUri }}
-              style={styles.heroImage}
-              contentFit="cover"
-              transition={200}
-            />
-          ) : (
-            <View style={styles.heroPlaceholder}>
-              <Ionicons name="construct-outline" size={52} color={PRIMARY_BLUE} />
-            </View>
-          )}
-        </View>
+        {/* Full service media: never crop text or artwork in uploaded banners. */}
+        <ServiceHeroImage
+          key={JSON.stringify([serviceId, heroImageUris])}
+          uris={heroImageUris}
+          title={serviceTitle}
+        />
 
         {/* Inactive warning banner */}
         {isServiceUnavailable ? (
@@ -537,6 +577,9 @@ export default function ServiceDetailsScreen() {
         <View style={styles.sectionCard}>
           <Text style={styles.serviceTitle}>{serviceTitle}</Text>
           {serviceSubtitle ? <Text style={styles.serviceSubtitle}>{serviceSubtitle}</Text> : null}
+          {description && description !== serviceSubtitle ? (
+            <Text style={styles.description}>{description}</Text>
+          ) : null}
 
           {/* Rating, Price & Duration */}
           <View style={styles.statsRow}>
@@ -588,6 +631,23 @@ export default function ServiceDetailsScreen() {
               </Pressable>
             </View>
           </View>
+        </View>
+
+        {/* Always visible scope from the admin-configured service detail API. */}
+        <View style={styles.sectionCard}>
+          <ServiceScopeList
+            title={t('whatsIncluded')}
+            tasks={serviceScope.included}
+            included
+            emptyLabel={t('serviceScopeNotSpecified')}
+          />
+          <View style={styles.scopeDivider} />
+          <ServiceScopeList
+            title={t('whatsNotIncluded')}
+            tasks={serviceScope.excluded}
+            included={false}
+            emptyLabel={t('serviceScopeNotSpecified')}
+          />
         </View>
 
         {/* Backend Durations (only if configured) — Premium blue & white cards */}
@@ -783,105 +843,35 @@ export default function ServiceDetailsScreen() {
           </View>
         ) : null}
 
-        {/* Information Tabs */}
-        <View style={styles.sectionCard}>
-          <View style={styles.tabsRow}>
-            {(
-              [
-                { key: 'overview', label: t('serviceDetails') },
-                { key: 'included', label: t('whatsIncluded') },
-                { key: 'notes', label: t('thingsToKnow') },
-              ] as const
-            ).map((tab) => {
-              const active = activeTab === tab.key;
-              return (
-                <Pressable
-                  key={tab.key}
-                  style={[styles.tabPill, active && styles.tabPillActive]}
-                  onPress={() => setActiveTab(tab.key)}
-                >
-                  <Text style={[styles.tabPillText, active && styles.tabPillTextActive]}>
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          {activeTab === 'overview' ? (
-            <View style={styles.tabBody}>
-              {description ? <Text style={styles.bodyText}>{description}</Text> : null}
-              <Text style={styles.trustLine}>• {t('verifiedProfessionals')}</Text>
-              {(serviceDetail?.howItWorks ?? []).length > 0 ? (
-                <View style={{ marginTop: 10, gap: 10 }}>
-                  <Text style={styles.subHeading}>{t('howItWorks')}</Text>
-                  {serviceDetail!.howItWorks.map((step, idx) => (
-                    <View key={step.stepId || idx} style={styles.stepRow}>
-                      <View style={styles.stepBadge}>
-                        <Text style={styles.stepBadgeText}>{step.stepNumber || idx + 1}</Text>
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.stepTitle}>{step.title}</Text>
-                        {step.description ? (
-                          <Text style={styles.stepDesc}>{step.description}</Text>
-                        ) : null}
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-
-          {activeTab === 'included' ? (
-            <View style={styles.tabBody}>
-              {(serviceDetail?.features ?? []).length > 0 ? (
-                serviceDetail!.features.map((feat, idx) => (
-                  <View key={feat.featureId || idx} style={styles.featureRow}>
-                    <Ionicons
-                      name={feat.isIncluded !== false ? 'checkmark-circle' : 'close-circle'}
-                      size={18}
-                      color={feat.isIncluded !== false ? '#16A34A' : '#94A3B8'}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.featureTitle}>{feat.title}</Text>
-                      {feat.description ? (
-                        <Text style={styles.stepDesc}>{feat.description}</Text>
-                      ) : null}
-                    </View>
+        {/* Keep instructions and cancellation policy visible without hidden tabs. */}
+        {(serviceDetail?.howItWorks ?? []).length > 0 ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>{t('howItWorks')}</Text>
+            <View style={{ gap: 10 }}>
+              {serviceDetail!.howItWorks.map((step, idx) => (
+                <View key={step.stepId || idx} style={styles.stepRow}>
+                  <View style={styles.stepBadge}>
+                    <Text style={styles.stepBadgeText}>{step.stepNumber || idx + 1}</Text>
                   </View>
-                ))
-              ) : ((serviceDetail?.includedTasks?.length ?? 0) > 0 || (serviceDetail?.excludedTasks?.length ?? 0) > 0) ? (
-                <View style={{ gap: 8 }}>
-                  {(serviceDetail?.includedTasks ?? []).map((task, idx) => (
-                    <View key={`inc-${idx}`} style={styles.featureRow}>
-                      <Ionicons name="checkmark-circle" size={18} color="#16A34A" />
-                      <Text style={[styles.featureTitle, { flex: 1 }]}>{task}</Text>
-                    </View>
-                  ))}
-                  {(serviceDetail?.excludedTasks ?? []).map((task, idx) => (
-                    <View key={`exc-${idx}`} style={styles.featureRow}>
-                      <Ionicons name="close-circle" size={18} color="#94A3B8" />
-                      <Text style={[styles.stepDesc, { flex: 1 }]}>{task}</Text>
-                    </View>
-                  ))}
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.stepTitle}>{step.title}</Text>
+                    {step.description ? <Text style={styles.stepDesc}>{step.description}</Text> : null}
+                  </View>
                 </View>
-              ) : (
-                <Text style={styles.bodyText}>{description || serviceTitle}</Text>
-              )}
+              ))}
             </View>
-          ) : null}
-
-          {activeTab === 'notes' ? (
-            <View style={styles.tabBody}>
+          </View>
+        ) : null}
+        {((serviceDetail?.instructions ?? []).length > 0 || serviceDetail?.cancellationPolicy) ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>{t('thingsToKnow')}</Text>
+            <View style={{ gap: 8 }}>
               {(serviceDetail?.instructions ?? []).map((inst, idx) => (
                 <View key={inst.instructionId || idx} style={styles.featureRow}>
                   <Ionicons name="information-circle-outline" size={18} color={PRIMARY_BLUE} />
                   <View style={{ flex: 1 }}>
                     <Text style={styles.featureTitle}>{inst.title}</Text>
-                    {inst.description ? (
-                      <Text style={styles.stepDesc}>{inst.description}</Text>
-                    ) : null}
+                    {inst.description ? <Text style={styles.stepDesc}>{inst.description}</Text> : null}
                   </View>
                 </View>
               ))}
@@ -892,8 +882,8 @@ export default function ServiceDetailsScreen() {
                 </View>
               ) : null}
             </View>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
       </ScrollView>
 
       {/* Bottom Booking Action Bar */}
@@ -1025,8 +1015,8 @@ const styles = StyleSheet.create({
   },
   heroWrap: {
     width: '100%',
-    height: 210,
     backgroundColor: '#EEF4FF',
+    overflow: 'hidden',
   },
   heroImage: {
     width: '100%',
@@ -1074,6 +1064,12 @@ const styles = StyleSheet.create({
     color: '#64748B',
     marginTop: 4,
     lineHeight: 19,
+  },
+  description: {
+    fontSize: 13.5,
+    color: '#334155',
+    lineHeight: 20,
+    marginTop: 8,
   },
   statsRow: {
     flexDirection: 'row',
@@ -1314,41 +1310,18 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#64748B',
   },
-  tabsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
+  scopeGroup: {
+    gap: 10,
   },
-  tabPill: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
+  scopeHeading: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
   },
-  tabPillActive: {
-    backgroundColor: PRIMARY_BLUE,
-  },
-  tabPillText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  tabPillTextActive: {
-    color: '#FFFFFF',
-  },
-  tabBody: {
-    gap: 8,
-  },
-  bodyText: {
-    fontSize: 13.5,
-    color: '#334155',
-    lineHeight: 20,
-  },
-  trustLine: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: PRIMARY_BLUE,
+  scopeDivider: {
+    height: 1,
+    backgroundColor: '#E2E8F0',
+    marginVertical: 16,
   },
   subHeading: {
     fontSize: 14,
