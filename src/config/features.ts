@@ -7,9 +7,11 @@ export const CUSTOMER_AUTH_ENABLED = process.env.EXPO_PUBLIC_CUSTOMER_AUTH_ENABL
 
 /**
  * Procedural 3D female rider + electric scooter overlay (Three.js + expo-gl).
- * Disabled by default for safe rollback; set EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED=true
- * to render the live synchronized 3D scooter overlay on Google Maps tracking screens.
+ * Enabled by default so the customer tracking map uses the road-synchronized 3D scooter.
+ * Set EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED=false for an immediate build-time rollback
+ * to the existing lightweight native marker. The overlay also falls back automatically
+ * if Expo GL initialization/context recovery fails.
  * Requires no backend or database changes.
  */
 export const SCOOTER_3D_TRACKING_ENABLED =
-  process.env.EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED === 'true';
+  process.env.EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED !== 'false';
