@@ -52,6 +52,8 @@ export interface PartnerCoordinate {
   lat: number;
   lng: number;
   bearing: number;
+  /** Optional genuine device speed in m/s from backend telemetry (used by 3D scooter wheel spin). */
+  speedMps?: number | null;
 }
 
 type ConnectionStatus = 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED' | 'AUTH_ERROR';
@@ -431,7 +433,17 @@ export function useLiveTracking({
         previous,
         next: { lat: latitude!, lng: longitude! },
       });
-      const next: PartnerCoordinate = { lat: latitude!, lng: longitude!, bearing };
+      const rawSpeed = payload.speed ?? payload.speedMetersPerSecond;
+      const validSpeed =
+        typeof rawSpeed === 'number' && Number.isFinite(rawSpeed) && rawSpeed >= 0
+          ? rawSpeed
+          : null;
+      const next: PartnerCoordinate = {
+        lat: latitude!,
+        lng: longitude!,
+        bearing,
+        speedMps: validSpeed,
+      };
 
       if (incomingSeq !== null) {
         lastSequenceRef.current = incomingSeq;
@@ -445,7 +457,8 @@ export function useLiveTracking({
       if (RELIABILITY_ENABLED && source === 'WS' && !frameStale) lastSocketLocationAtRef.current = now;
       if (FILTER_MARKER) {
         if (frameStale) filter.reset();
-        setMarker(filter.update(next, timestamp, payload.accuracy, payload.speed ?? payload.speedMetersPerSecond));
+        const filtered = filter.update(next, timestamp, payload.accuracy, validSpeed);
+        setMarker({ ...filtered, speedMps: validSpeed });
       }
       if (RELIABILITY_ENABLED && source === 'REST' && clientRef.current?.connected &&
           watchdog.shouldRestart(now, lastSocketLocationAtRef.current, !frameStale)) {

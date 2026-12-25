@@ -23,6 +23,8 @@ export interface GoogleMapTrackerProps {
   isLiveConnected?: boolean;
   isGpsStale?: boolean;
   partnerBearing?: number;
+  /** Optional genuine device speed in m/s for proportional 3D scooter wheel spin. */
+  partnerSpeedMps?: number | null;
   partnerName?: string;
   serviceCategory?: string;
   /**
@@ -63,6 +65,7 @@ export const GoogleMapTracker = forwardRef<GoogleMapHandle, GoogleMapTrackerProp
       isLiveConnected = false,
       isGpsStale = false,
       partnerBearing = 0,
+      partnerSpeedMps,
       partnerName = 'Service Partner',
       serviceCategory,
       destLat,
@@ -107,6 +110,7 @@ export const GoogleMapTracker = forwardRef<GoogleMapHandle, GoogleMapTrackerProp
         partnerLat={partnerLat}
         partnerLng={partnerLng}
         partnerBearing={partnerBearing}
+        partnerSpeedMps={partnerSpeedMps}
         partnerName={partnerName}
         serviceCategory={serviceCategory}
         hasPartnerLocation={hasPartnerLocation}
