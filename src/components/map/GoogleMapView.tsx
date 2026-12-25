@@ -54,6 +54,8 @@ import { liveLabel } from '../../services/workerMarkerStyle';
 import { MINIMAL_LIGHT_MAP_STYLE } from '../../constants/mapStyle';
 import { CustomerHomeMarker } from './CustomerHomeMarker';
 import { MovingWorkerWoman3D } from './MovingWorkerWoman3D';
+import { WorkerScooterOverlay } from './WorkerScooterOverlay';
+import { SCOOTER_3D_TRACKING_ENABLED } from '../../config/features';
 
 export interface Coordinates {
   latitude: number;
@@ -148,6 +150,11 @@ export interface GoogleMapViewProps {
   onMapLoaded?: () => void;
   onError?: (error: string) => void;
 
+  /** Optional override for EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED feature flag. */
+  enable3DScooterOverlay?: boolean;
+  /** Displayed worker speed in m/s for proportional 3D wheel spin. */
+  partnerSpeedMps?: number | null;
+
   /** Container styling */
   style?: StyleProp<ViewStyle>;
 }
@@ -210,6 +217,8 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
       onRecenterPress,
       onMapLoaded,
       onError,
+      enable3DScooterOverlay,
+      partnerSpeedMps,
       style,
     },
     ref
@@ -220,6 +229,17 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
     const [mapTimedOut, setMapTimedOut] = useState(false);
     const [isMoving, setIsMoving] = useState(false);
     const [currentRegion, setCurrentRegion] = useState<Region | null>(null);
+    const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
+    const [regionVersion, setRegionVersion] = useState(0);
+    const [cameraBearingDeg, setCameraBearingDeg] = useState(0);
+    const [glFallback, setGlFallback] = useState(false);
+    const regionSyncTimerRef = useRef<number>(0);
+
+    const use3DScooter =
+      mode === 'tracking' &&
+      (enable3DScooterOverlay ?? SCOOTER_3D_TRACKING_ENABLED) &&
+      !glFallback &&
+      Platform.OS !== 'web';
 
     const isUserInteractingRef = useRef(false);
     const userInteractionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -317,6 +337,13 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
 
     // Handle pin animations when user drags map
     const handleRegionChange = useCallback(() => {
+      if (use3DScooter) {
+        const now = Date.now();
+        if (now - regionSyncTimerRef.current >= 48) {
+          regionSyncTimerRef.current = now;
+          setRegionVersion((v) => v + 1);
+        }
+      }
       if (!isMoving && (mode === 'picker' || showCenterPin)) {
         setIsMoving(true);
         Animated.parallel([
@@ -332,12 +359,23 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           }),
         ]).start();
       }
-    }, [isMoving, mode, showCenterPin, pinLiftAnim, shadowScaleAnim]);
+    }, [isMoving, mode, showCenterPin, pinLiftAnim, shadowScaleAnim, use3DScooter]);
 
     const handleRegionChangeComplete = useCallback(
       (region: Region, details?: { isGesture?: boolean }) => {
         setCurrentRegion(region);
         currentRegionRef.current = region;
+        if (use3DScooter) {
+          setRegionVersion((v) => v + 1);
+          mapRef.current
+            ?.getCamera()
+            .then((cam) => {
+              if (cam && typeof cam.heading === 'number' && Number.isFinite(cam.heading)) {
+                setCameraBearingDeg(cam.heading);
+              }
+            })
+            .catch(() => {});
+        }
         if (details?.isGesture) {
           isUserInteractingRef.current = true;
           if (userInteractionTimerRef.current) clearTimeout(userInteractionTimerRef.current);
@@ -381,7 +419,7 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
           });
         }
       },
-      [mode, showCenterPin, pinLiftAnim, shadowScaleAnim, onCoordinatesChange, onMapMoved, onUserMapGesture]
+      [mode, showCenterPin, pinLiftAnim, shadowScaleAnim, onCoordinatesChange, onMapMoved, onUserMapGesture, use3DScooter]
     );
 
     // Imperative ref methods
@@ -681,7 +719,15 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
     }
 
     return (
-      <View style={[styles.container, style]}>
+      <View
+        style={[styles.container, style]}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          setViewportSize((prev) =>
+            prev.width === width && prev.height === height ? prev : { width, height }
+          );
+        }}
+      >
         <MapView
           key={`gmap-${mapKey}`}
           ref={mapRef}
@@ -753,8 +799,9 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
             </>
           )}
 
-          {/* 3. Moving Worker Marker — real GPS coordinates, bearing rotation, trade icon */}
-          {effHasPartnerLocation &&
+          {/* 3. Moving Worker Marker — legacy stable marker when 3D scooter flag is off or GL falls back */}
+          {!use3DScooter &&
+            effHasPartnerLocation &&
             effPartnerLat != null &&
             effPartnerLng != null &&
             isValidCoordinate(effPartnerLat, effPartnerLng) && (
@@ -799,6 +846,32 @@ export const GoogleMapView = forwardRef<GoogleMapHandle, GoogleMapViewProps>(
             </>
           )}
         </MapView>
+
+        {/* ─── PROCEDURAL 3D FEMALE SCOOTER OVERLAY (behind EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED) ─── */}
+        {use3DScooter &&
+          effHasPartnerLocation &&
+          effPartnerLat != null &&
+          effPartnerLng != null &&
+          isValidCoordinate(effPartnerLat, effPartnerLng) && (
+            <WorkerScooterOverlay
+              mapRef={mapRef}
+              isMapReady={isMapReady}
+              viewportWidth={viewportSize.width}
+              viewportHeight={viewportSize.height}
+              longitudeDelta={currentRegion?.longitudeDelta ?? initialRegion.longitudeDelta}
+              cameraBearingDeg={cameraBearingDeg}
+              regionVersion={regionVersion}
+              latitude={effPartnerLat}
+              longitude={effPartnerLng}
+              heading={partnerBearing}
+              speedMps={partnerSpeedMps}
+              timestampMs={lastUpdateTimestamp ?? null}
+              isLive={Boolean(isLiveConnected && !isGpsStale)}
+              isGpsStale={isGpsStale}
+              animationDurationHintMs={animationDurationHintMs}
+              onFallback={() => setGlFallback(true)}
+            />
+          )}
 
         {/* ─── SAFE MAP LOADING OVERLAY ─── */}
         {!isMapReady && !mapTimedOut && (

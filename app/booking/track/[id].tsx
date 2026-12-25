@@ -1408,6 +1408,7 @@ export default function TrackingScreen() {
             isLiveConnected={isLiveConnected}
             isGpsStale={isGpsStale}
             partnerBearing={partnerPos?.bearing ?? 0}
+            partnerSpeedMps={partnerPos?.speedMps}
             partnerName={booking?.workerName || 'Service Partner'}
             serviceCategory={booking?.serviceName}
             routeCoordinates={routeCoordinates}
@@ -1498,6 +1499,7 @@ export default function TrackingScreen() {
               isLiveConnected={isLiveConnected}
               isGpsStale={isGpsStale}
               partnerBearing={partnerPos?.bearing ?? 0}
+              partnerSpeedMps={partnerPos?.speedMps}
               partnerName={booking?.workerName || 'Service Partner'}
               serviceCategory={booking?.serviceName}
               routeCoordinates={routeCoordinates}
