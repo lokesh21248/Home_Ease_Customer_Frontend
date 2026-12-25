@@ -16,7 +16,7 @@ test('booking summary creates a guest session without OTP', () => {
 
 test('phone entry requests a real OTP and retains booking return intent', () => {
   const phone = read('app/(auth)/phone.tsx');
-  assert.match(phone, /await sendOtp\(fullPhone\)/);
+  assert.match(phone, /await sendOtp\(fullPhone, channel\)/);
   assert.match(phone, /pathname: '\/\(auth\)\/otp'/);
   assert.match(phone, /returnTo: 'booking-summary'/);
   assert.doesNotMatch(phone, /await bypassLogin\(/);
@@ -24,7 +24,7 @@ test('phone entry requests a real OTP and retains booking return intent', () => 
 
 test('OTP screen validates code with backend and resumes booking without signup', () => {
   const otp = read('app/(auth)/otp.tsx');
-  assert.match(otp, /await verifyOtp\(phone, enteredCode\)/);
+  assert.match(otp, /await verifyOtp\(phone, enteredCode, channel, otpId\)/);
   assert.match(otp, /router\.replace\(returnTo === 'booking-summary' \? '\/booking\/summary'/);
   assert.doesNotMatch(otp, /await bypassLogin\(/);
 });
@@ -62,10 +62,10 @@ test('slot discovery, hold, release are public before customer phone verificatio
 test('OTP verification is single-flight across auto-submit and Verify button', () => {
   const otp = read('app/(auth)/otp.tsx');
   assert.match(otp, /const verifyInFlightRef = useRef\(false\)/);
-  assert.match(otp, /if \(verifyInFlightRef\.current\) return;/);
+  assert.match(otp, /if \(verifyInFlightRef\.current \|\| resendInFlight\.current\) return;/);
   assert.match(otp, /verifyInFlightRef\.current = true/);
   assert.match(otp, /finally \{[\s\S]*?verifyInFlightRef\.current = false/);
-  assert.match(otp, /resending \|\| verifyInFlightRef\.current/);
+  assert.match(otp, /resendInFlight\.current \|\| verifyInFlightRef\.current/);
 });
 
 test('incorrect OTP is cleared and requires explicit retry rather than auto-submit', () => {
@@ -74,4 +74,27 @@ test('incorrect OTP is cleared and requires explicit retry rather than auto-subm
   assert.match(otp, /onPress=\{\(\) => handleVerify\(\)\}/);
   assert.match(otp, /setOtp\(Array\(OTP_LENGTH\)\.fill\(''\)\)/);
   assert.match(otp, /e\?\.status === 400/);
+});
+
+
+test('WhatsApp login is advertised only by backend readiness and offers explicit SMS', () => {
+  const phone = read('app/(auth)/phone.tsx');
+  const client = read('src/api/client.ts');
+  assert.match(phone, /authApi\.whatsappAvailable\(\)/);
+  assert.match(phone, /result\.available === true/);
+  assert.match(phone, /handleSendOtp\('sms'\)/);
+  assert.match(phone, /otpId: sent\?\.otpId/);
+  assert.match(client, /'\/auth\/whatsapp\/status'/);
+  assert.match(client, /'\/auth\/whatsapp\/send'/);
+  assert.match(client, /consent: true/);
+  assert.match(client, /'\/auth\/whatsapp\/verify'/);
+});
+
+test('WhatsApp challenge ID is required and replaced when requesting a new OTP', () => {
+  const otp = read('app/(auth)/otp.tsx');
+  assert.match(otp, /channel === 'whatsapp' && !otpId/);
+  assert.match(otp, /await sendOtp\(phone, channel\)/);
+  assert.match(otp, /setOtpId\(sent\?\.otpId \|\| ''\)/);
+  assert.match(otp, /channel === 'whatsapp' \? 60 : RESEND_SECONDS/);
+  assert.match(otp, /resendInFlight\.current = true/);
 });
