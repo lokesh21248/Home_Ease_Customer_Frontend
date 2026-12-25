@@ -15,6 +15,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
@@ -39,9 +40,145 @@ import {
 import { useServiceDetail } from '../../src/hooks/useServiceDetail';
 import { BookingProgressBar } from '../../src/components/common/BookingProgressBar';
 import { useLanguage } from '../../src/i18n';
+import {
+  DEFAULT_SERVICE_IMAGE_ASPECT_RATIO,
+  getServiceBannerHeight,
+  getServiceImageUris,
+  getServiceScope,
+  serviceImageAspectRatio,
+  type ScopeTask,
+} from '../../src/services/servicePresentation';
 
 const PRIMARY_BLUE = '#155EEF';
 const WISHLIST_STORAGE_KEY = '@homeease/wishlist_ids';
+
+function ServiceHeroImage({
+  uris,
+  title,
+  screenWidth,
+}: {
+  uris: string[];
+  title: string;
+  screenWidth: number;
+}) {
+  const urisKey = uris.join('|');
+  const [imageState, setImageState] = useState<{
+    key: string;
+    index: number;
+    aspectRatio: number;
+  }>({
+    key: urisKey,
+    index: 0,
+    aspectRatio: DEFAULT_SERVICE_IMAGE_ASPECT_RATIO,
+  });
+
+  const activeIndex = imageState.key === urisKey ? imageState.index : 0;
+  const activeAspectRatio =
+    imageState.key === urisKey ? imageState.aspectRatio : DEFAULT_SERVICE_IMAGE_ASPECT_RATIO;
+  const uri = uris[activeIndex];
+  const bannerHeight = getServiceBannerHeight(screenWidth, activeAspectRatio);
+
+  return (
+    <View
+      testID="service-hero-banner"
+      style={[styles.heroWrap, { width: screenWidth, height: bannerHeight }]}
+    >
+      {uri ? (
+        <Image
+          key={uri}
+          testID="service-hero-image"
+          source={{ uri }}
+          style={styles.heroImage}
+          contentFit="contain"
+          contentPosition="center"
+          transition={180}
+          accessible
+          accessibilityLabel={title}
+          onLoad={({ source }) => {
+            const nextRatio = serviceImageAspectRatio(source?.width, source?.height);
+            setImageState((prev) => {
+              const prevIndex = prev.key === urisKey ? prev.index : 0;
+              if (prev.key === urisKey && Math.abs(prev.aspectRatio - nextRatio) < 0.01) {
+                return prev;
+              }
+              return { key: urisKey, index: prevIndex, aspectRatio: nextRatio };
+            });
+          }}
+          onError={() => {
+            setImageState((prev) => {
+              const prevIndex = prev.key === urisKey ? prev.index : 0;
+              return {
+                key: urisKey,
+                index: prevIndex + 1,
+                aspectRatio: DEFAULT_SERVICE_IMAGE_ASPECT_RATIO,
+              };
+            });
+          }}
+        />
+      ) : (
+        <View style={styles.heroPlaceholder} testID="service-hero-placeholder">
+          <Ionicons name="image-outline" size={48} color={PRIMARY_BLUE} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+function ServiceScopeCard({
+  testID,
+  title,
+  hint,
+  tasks,
+  included,
+  emptyLabel,
+}: {
+  testID: string;
+  title: string;
+  hint?: string;
+  tasks: ScopeTask[];
+  included: boolean;
+  emptyLabel: string;
+}) {
+  return (
+    <View style={[styles.sectionCard, !included && styles.excludedSectionCard]} testID={testID}>
+      <View style={styles.scopeHeaderRow}>
+        <View style={[styles.scopeIconBadge, included ? styles.includedIconBadge : styles.excludedIconBadge]}>
+          <Ionicons
+            name={included ? 'checkmark' : 'close'}
+            size={14}
+            color={included ? '#15803D' : '#DC2626'}
+          />
+        </View>
+        <Text style={styles.scopeHeading}>{title}</Text>
+      </View>
+      {hint ? <Text style={styles.scopeHint}>{hint}</Text> : null}
+      {tasks.length > 0 ? (
+        <View style={styles.scopeList}>
+          {tasks.map((task, idx) => (
+            <View key={`${idx}-${task.title}`} style={styles.featureRow}>
+              <Ionicons
+                name={included ? 'checkmark-circle' : 'close-circle-outline'}
+                size={19}
+                color={included ? '#16A34A' : '#DC2626'}
+                style={styles.scopeRowIcon}
+              />
+              <View style={styles.scopeRowTextWrap}>
+                <Text style={included ? styles.featureTitle : styles.excludedFeatureTitle}>
+                  {task.title}
+                </Text>
+                {task.description ? (
+                  <Text style={styles.stepDesc}>{task.description}</Text>
+                ) : null}
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <Text style={styles.notSpecifiedText}>{emptyLabel}</Text>
+      )}
+    </View>
+  );
+}
 
 export default function ServiceDetailsScreen() {
   const { id, name, image } = useLocalSearchParams<{
@@ -52,6 +189,7 @@ export default function ServiceDetailsScreen() {
 
   const serviceId = String(id || '').trim();
   const insets = useSafeAreaInsets();
+  const { width: screenWidth } = useWindowDimensions();
   const { t } = useLanguage();
   const {
     selectServiceForBooking,
@@ -69,7 +207,6 @@ export default function ServiceDetailsScreen() {
     refetch,
   } = useServiceDetail(serviceId || undefined);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'included' | 'notes'>('overview');
   const [isSaved, setIsSaved] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const [selectedDuration, setSelectedDuration] = useState<ServiceDurationItem | null>(null);
@@ -278,26 +415,16 @@ export default function ServiceDetailsScreen() {
   const serviceSubtitle =
     serviceDetail?.shortDescription?.trim() || serviceDetail?.subtitle?.trim() || '';
   const description = serviceDetail?.description?.trim() || '';
+  const distinctSubtitle =
+    serviceSubtitle && serviceSubtitle.toLowerCase() !== description.toLowerCase()
+      ? serviceSubtitle
+      : '';
 
-  const heroImageUri = useMemo(() => {
-    const candidates = [
-      serviceDetail?.bannerImageUrl,
-      serviceDetail?.bannerImage,
-      serviceDetail?.imageUrl,
-      typeof image === 'string' ? image : '',
-    ];
-    for (const c of candidates) {
-      const trimmed = (c || '').trim();
-      if (
-        trimmed &&
-        (trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
-        !trimmed.includes('example.com')
-      ) {
-        return trimmed;
-      }
-    }
-    return '';
-  }, [serviceDetail, image]);
+  const heroImageUris = useMemo(
+    () => getServiceImageUris(serviceDetail, typeof image === 'string' ? image : undefined),
+    [serviceDetail, image]
+  );
+  const serviceScope = useMemo(() => getServiceScope(serviceDetail), [serviceDetail]);
 
   const intervalComputedPrice = useMemo(() => {
     if (durations.length > 0 || !selectedIntervalMinutes || !serviceDetail) return null;
@@ -507,23 +634,14 @@ export default function ServiceDetailsScreen() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 110 + Math.max(insets.bottom, 16) }}
+        contentContainerStyle={{ paddingBottom: 100 + Math.max(insets.bottom, 16) }}
       >
-        {/* Hero Media */}
-        <View style={styles.heroWrap}>
-          {heroImageUri ? (
-            <Image
-              source={{ uri: heroImageUri }}
-              style={styles.heroImage}
-              contentFit="cover"
-              transition={200}
-            />
-          ) : (
-            <View style={styles.heroPlaceholder}>
-              <Ionicons name="construct-outline" size={52} color={PRIMARY_BLUE} />
-            </View>
-          )}
-        </View>
+        {/* Full-Width Uncropped Service Banner */}
+        <ServiceHeroImage
+          uris={heroImageUris}
+          title={serviceTitle}
+          screenWidth={screenWidth}
+        />
 
         {/* Inactive warning banner */}
         {isServiceUnavailable ? (
@@ -533,10 +651,11 @@ export default function ServiceDetailsScreen() {
           </View>
         ) : null}
 
-        {/* Main Card */}
+        {/* Service Name, Description, Price & Duration */}
         <View style={styles.sectionCard}>
           <Text style={styles.serviceTitle}>{serviceTitle}</Text>
-          {serviceSubtitle ? <Text style={styles.serviceSubtitle}>{serviceSubtitle}</Text> : null}
+          {distinctSubtitle ? <Text style={styles.serviceSubtitle}>{distinctSubtitle}</Text> : null}
+          {description ? <Text style={styles.description}>{description}</Text> : null}
 
           {/* Rating, Price & Duration */}
           <View style={styles.statsRow}>
@@ -550,7 +669,7 @@ export default function ServiceDetailsScreen() {
               {hasDuration ? <View style={styles.metaPill}>
                 <Ionicons name="time-outline" size={14} color={PRIMARY_BLUE} />
                 <Text style={styles.metaPillText}>
-                  {estimatedMinutes} {t('mins')}
+                  {formatReadableDuration(estimatedMinutes)}
                 </Text>
               </View> : null}
               {typeof serviceDetail?.rating === 'number' && serviceDetail.rating > 0 ? (
@@ -590,11 +709,11 @@ export default function ServiceDetailsScreen() {
           </View>
         </View>
 
-        {/* Backend Durations (only if configured) — Premium blue & white cards */}
+        {/* Select Service Duration — Configured duration options */}
         {durations.length > 0 ? (
           <View style={styles.sectionCard}>
             <View style={styles.durationSectionHeader}>
-              <Text style={styles.sectionTitle}>{t('selectDuration')}</Text>
+              <Text style={styles.sectionTitle}>{t('selectServiceDuration')}</Text>
               <Text style={styles.durationSectionHint}>Live configured pricing</Text>
             </View>
             <View style={styles.durationCardsGrid}>
@@ -643,11 +762,11 @@ export default function ServiceDetailsScreen() {
           </View>
         ) : null}
 
-        {/* Dynamic Hourly / Interval Duration Selection */}
+        {/* Select Service Duration — Dynamic Hourly / Interval options */}
         {durations.length === 0 && intervalDurationOptions.length > 1 ? (
           <View style={styles.sectionCard}>
             <View style={styles.durationSectionHeader}>
-              <Text style={styles.sectionTitle}>{t('selectDuration')}</Text>
+              <Text style={styles.sectionTitle}>{t('selectServiceDuration')}</Text>
               <Text style={styles.durationSectionHint}>Price updates live</Text>
             </View>
             <View style={styles.durationCardsGrid}>
@@ -783,116 +902,85 @@ export default function ServiceDetailsScreen() {
           </View>
         ) : null}
 
-        {/* Information Tabs */}
-        <View style={styles.sectionCard}>
-          <View style={styles.tabsRow}>
-            {(
-              [
-                { key: 'overview', label: t('serviceDetails') },
-                { key: 'included', label: t('whatsIncluded') },
-                { key: 'notes', label: t('thingsToKnow') },
-              ] as const
-            ).map((tab) => {
-              const active = activeTab === tab.key;
-              return (
-                <Pressable
-                  key={tab.key}
-                  style={[styles.tabPill, active && styles.tabPillActive]}
-                  onPress={() => setActiveTab(tab.key)}
-                >
-                  <Text style={[styles.tabPillText, active && styles.tabPillTextActive]}>
-                    {tab.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+        {/* Always-Visible What's Included Section */}
+        <ServiceScopeCard
+          testID="whats-included-section"
+          title={t('whatsIncluded')}
+          tasks={serviceScope.included}
+          included={true}
+          emptyLabel={t('serviceScopeNotSpecified')}
+        />
 
-          {activeTab === 'overview' ? (
-            <View style={styles.tabBody}>
-              {description ? <Text style={styles.bodyText}>{description}</Text> : null}
-              <Text style={styles.trustLine}>• {t('verifiedProfessionals')}</Text>
-              {(serviceDetail?.howItWorks ?? []).length > 0 ? (
-                <View style={{ marginTop: 10, gap: 10 }}>
-                  <Text style={styles.subHeading}>{t('howItWorks')}</Text>
-                  {serviceDetail!.howItWorks.map((step, idx) => (
-                    <View key={step.stepId || idx} style={styles.stepRow}>
-                      <View style={styles.stepBadge}>
-                        <Text style={styles.stepBadgeText}>{step.stepNumber || idx + 1}</Text>
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.stepTitle}>{step.title}</Text>
-                        {step.description ? (
-                          <Text style={styles.stepDesc}>{step.description}</Text>
-                        ) : null}
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
+        {/* Always-Visible What's Not Included Section */}
+        <ServiceScopeCard
+          testID="whats-not-included-section"
+          title={t('whatsNotIncluded')}
+          hint={serviceScope.excluded.length > 0 ? t('excludedFromPriceHint') : undefined}
+          tasks={serviceScope.excluded}
+          included={false}
+          emptyLabel={t('serviceScopeNotSpecified')}
+        />
 
-          {activeTab === 'included' ? (
-            <View style={styles.tabBody}>
-              {(serviceDetail?.features ?? []).length > 0 ? (
-                serviceDetail!.features.map((feat, idx) => (
-                  <View key={feat.featureId || idx} style={styles.featureRow}>
-                    <Ionicons
-                      name={feat.isIncluded !== false ? 'checkmark-circle' : 'close-circle'}
-                      size={18}
-                      color={feat.isIncluded !== false ? '#16A34A' : '#94A3B8'}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.featureTitle}>{feat.title}</Text>
-                      {feat.description ? (
-                        <Text style={styles.stepDesc}>{feat.description}</Text>
-                      ) : null}
-                    </View>
+        {/* How It Works (when configured by backend) */}
+        {(serviceDetail?.howItWorks ?? []).length > 0 ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>{t('howItWorks')}</Text>
+            <View style={{ gap: 10 }}>
+              {serviceDetail!.howItWorks.map((step, idx) => (
+                <View key={step.stepId || idx} style={styles.stepRow}>
+                  <View style={styles.stepBadge}>
+                    <Text style={styles.stepBadgeText}>{step.stepNumber || idx + 1}</Text>
                   </View>
-                ))
-              ) : ((serviceDetail?.includedTasks?.length ?? 0) > 0 || (serviceDetail?.excludedTasks?.length ?? 0) > 0) ? (
-                <View style={{ gap: 8 }}>
-                  {(serviceDetail?.includedTasks ?? []).map((task, idx) => (
-                    <View key={`inc-${idx}`} style={styles.featureRow}>
-                      <Ionicons name="checkmark-circle" size={18} color="#16A34A" />
-                      <Text style={[styles.featureTitle, { flex: 1 }]}>{task}</Text>
-                    </View>
-                  ))}
-                  {(serviceDetail?.excludedTasks ?? []).map((task, idx) => (
-                    <View key={`exc-${idx}`} style={styles.featureRow}>
-                      <Ionicons name="close-circle" size={18} color="#94A3B8" />
-                      <Text style={[styles.stepDesc, { flex: 1 }]}>{task}</Text>
-                    </View>
-                  ))}
-                </View>
-              ) : (
-                <Text style={styles.bodyText}>{description || serviceTitle}</Text>
-              )}
-            </View>
-          ) : null}
-
-          {activeTab === 'notes' ? (
-            <View style={styles.tabBody}>
-              {(serviceDetail?.instructions ?? []).map((inst, idx) => (
-                <View key={inst.instructionId || idx} style={styles.featureRow}>
-                  <Ionicons name="information-circle-outline" size={18} color={PRIMARY_BLUE} />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.featureTitle}>{inst.title}</Text>
-                    {inst.description ? (
-                      <Text style={styles.stepDesc}>{inst.description}</Text>
+                    <Text style={styles.stepTitle}>{step.title}</Text>
+                    {step.description ? (
+                      <Text style={styles.stepDesc}>{step.description}</Text>
                     ) : null}
                   </View>
                 </View>
               ))}
-              {serviceDetail?.cancellationPolicy ? (
-                <View style={styles.policyBox}>
-                  <Text style={styles.subHeading}>{t('cancellationPolicy')}</Text>
-                  <Text style={styles.stepDesc}>{serviceDetail.cancellationPolicy}</Text>
-                </View>
-              ) : null}
             </View>
-          ) : null}
+          </View>
+        ) : null}
+
+        {/* Important Notes & Cancellation Policy */}
+        <View style={styles.sectionCard} testID="notes-policy-section">
+          <Text style={styles.sectionTitle}>{t('thingsToKnow')}</Text>
+          <View style={{ gap: 10 }}>
+            {(serviceDetail?.instructions ?? []).map((inst, idx) => (
+              <View key={inst.instructionId || idx} style={styles.featureRow}>
+                <Ionicons
+                  name="information-circle-outline"
+                  size={18}
+                  color={PRIMARY_BLUE}
+                  style={styles.scopeRowIcon}
+                />
+                <View style={styles.scopeRowTextWrap}>
+                  <Text style={styles.featureTitle}>{inst.title}</Text>
+                  {inst.description ? (
+                    <Text style={styles.stepDesc}>{inst.description}</Text>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+            <View style={styles.featureRow}>
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={18}
+                color={PRIMARY_BLUE}
+                style={styles.scopeRowIcon}
+              />
+              <Text style={[styles.trustLine, styles.scopeRowTextWrap]}>
+                {t('verifiedProfessionals')}
+              </Text>
+            </View>
+            {serviceDetail?.cancellationPolicy ? (
+              <View style={styles.policyBox}>
+                <Text style={styles.subHeading}>{t('cancellationPolicy')}</Text>
+                <Text style={styles.stepDesc}>{serviceDetail.cancellationPolicy}</Text>
+              </View>
+            ) : null}
+          </View>
         </View>
       </ScrollView>
 
@@ -931,6 +1019,7 @@ export default function ServiceDetailsScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity
+          testID="service-book-now-button"
           style={[styles.bookNowBtn, isServiceUnavailable && styles.bookNowBtnDisabled]}
           onPress={handleBookNow}
           disabled={isServiceUnavailable}
@@ -939,7 +1028,7 @@ export default function ServiceDetailsScreen() {
           accessibilityLabel={t('bookNow')}
         >
           <Text style={styles.bookNowText}>
-            {isServiceUnavailable ? t('currentlyUnavailable') : t('proceedToDateTime')}
+            {isServiceUnavailable ? t('currentlyUnavailable') : t('bookNow')}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1025,8 +1114,8 @@ const styles = StyleSheet.create({
   },
   heroWrap: {
     width: '100%',
-    height: 210,
-    backgroundColor: '#EEF4FF',
+    backgroundColor: '#FFFFFF',
+    overflow: 'hidden',
   },
   heroImage: {
     width: '100%',
@@ -1036,7 +1125,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EEF4FF',
+    backgroundColor: '#EFF6FF',
   },
   unavailableBanner: {
     margin: 16,
@@ -1057,23 +1146,34 @@ const styles = StyleSheet.create({
   },
   sectionCard: {
     backgroundColor: '#FFFFFF',
-    marginHorizontal: 16,
-    marginTop: 14,
-    padding: 16,
+    marginHorizontal: 14,
+    marginTop: 12,
+    padding: 15,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
+  excludedSectionCard: {
+    backgroundColor: '#FCFDFE',
+    borderColor: '#E2E8F0',
+  },
   serviceTitle: {
-    fontSize: 22,
+    fontSize: 21,
     fontWeight: '800',
     color: '#0F172A',
+    lineHeight: 26,
   },
   serviceSubtitle: {
     fontSize: 13.5,
-    color: '#64748B',
+    color: '#475569',
     marginTop: 4,
     lineHeight: 19,
+  },
+  description: {
+    fontSize: 13.5,
+    color: '#334155',
+    marginTop: 6,
+    lineHeight: 20,
   },
   statsRow: {
     flexDirection: 'row',
@@ -1314,41 +1414,62 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     color: '#64748B',
   },
-  tabsRow: {
+  scopeHeaderRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
-  tabPill: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#F1F5F9',
     alignItems: 'center',
-  },
-  tabPillActive: {
-    backgroundColor: PRIMARY_BLUE,
-  },
-  tabPillText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  tabPillTextActive: {
-    color: '#FFFFFF',
-  },
-  tabBody: {
     gap: 8,
+    marginBottom: 8,
   },
-  bodyText: {
+  scopeIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  includedIconBadge: {
+    backgroundColor: '#DCFCE7',
+  },
+  excludedIconBadge: {
+    backgroundColor: '#FEE2E2',
+  },
+  scopeHeading: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+    flex: 1,
+  },
+  scopeHint: {
+    fontSize: 12.5,
+    color: '#64748B',
+    marginBottom: 8,
+    lineHeight: 17,
+  },
+  scopeList: {
+    gap: 10,
+  },
+  scopeRowIcon: {
+    marginTop: 1,
+  },
+  scopeRowTextWrap: {
+    flex: 1,
+  },
+  notSpecifiedText: {
     fontSize: 13.5,
-    color: '#334155',
-    lineHeight: 20,
+    color: '#64748B',
+    fontStyle: 'italic',
+  },
+  excludedFeatureTitle: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#475569',
+    lineHeight: 19,
   },
   trustLine: {
     fontSize: 13,
     fontWeight: '600',
     color: PRIMARY_BLUE,
+    lineHeight: 18,
   },
   subHeading: {
     fontSize: 14,
