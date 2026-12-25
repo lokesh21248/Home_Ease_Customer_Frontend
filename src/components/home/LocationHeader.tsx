@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
-import { MapPin, ChevronDown, Bell, AlertCircle, Wallet } from 'lucide-react-native';
+import { MapPin, ChevronDown, Bell, AlertCircle } from 'lucide-react-native';
 import { HomeColors } from './types';
 import { Typography } from '../../constants/theme';
 import { useUserLocation } from '../../hooks/useUserLocation';
-import { useWallet } from '../../hooks/useWallet';
 import { AddressConfirmationModal } from '../location/AddressConfirmationModal';
 
 interface LocationHeaderProps {
@@ -36,7 +35,6 @@ export function LocationHeader({
     serviceability,
     checkingServiceability,
   } = useUserLocation();
-  const { balance } = useWallet();
   const [modalVisible, setModalVisible] = useState(false);
 
   // Determine address to display
@@ -81,17 +79,6 @@ export function LocationHeader({
         </View>
 
         <View style={styles.actionsContainer}>
-          {/* Wallet Feature */}
-          <Pressable
-            style={styles.walletPill}
-            onPress={() => router.push('/profile/wallet')}
-            accessibilityRole="button"
-            accessibilityLabel={`Wallet: ₹${balance}`}
-          >
-            <Wallet size={15} color="#FFFFFF" />
-            <Text style={styles.walletText}>₹{balance.toLocaleString('en-IN')}</Text>
-          </Pressable>
-
           <Pressable
             style={styles.notificationButton}
             onPress={onNotificationPress}

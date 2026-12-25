@@ -35,7 +35,11 @@ const RESEND_SECONDS = 30;
 
 export default function OtpScreen() {
   const insets = useSafeAreaInsets();
-  const { phone, returnTo } = useLocalSearchParams<{ phone: string; returnTo?: string }>();
+  const { phone, returnTo, channel: rawChannel, otpId: initialId } = useLocalSearchParams<{ phone: string; returnTo?: string; channel?: string; otpId?: string }>();
+  const channel = rawChannel === 'whatsapp' ? 'whatsapp' : 'sms';
+  const [otpId, setOtpId] = useState(initialId || '');
+  const resendSeconds = channel === 'whatsapp' ? 60 : RESEND_SECONDS;
+  const resendInFlight = useRef(false);
   const { verifyOtp, sendOtp } = useAuth();
 
   const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
@@ -43,7 +47,7 @@ export default function OtpScreen() {
   // A ref closes the same-render race between auto-submit and Verify button.
   const verifyInFlightRef = useRef(false);
   const [error, setError] = useState('');
-  const [resendTimer, setResendTimer] = useState(RESEND_SECONDS);
+  const [resendTimer, setResendTimer] = useState(resendSeconds);
   const [resending, setResending] = useState(false);
 
   const inputRefs = useRef<(TextInputInstance | null)[]>([]);
@@ -85,7 +89,7 @@ export default function OtpScreen() {
   };
 
   const handleVerify = async (code?: string) => {
-    if (verifyInFlightRef.current) return;
+    if (verifyInFlightRef.current || resendInFlight.current) return;
     const enteredCode = code ?? otp.join('');
     if (!/^\d{6}$/.test(enteredCode)) {
       setError('Enter the 6-digit verification code.');
@@ -102,7 +106,8 @@ export default function OtpScreen() {
     try {
       // The backend creates the customer account on first successful OTP
       // verification. No separate profile registration or demo login is needed.
-      await verifyOtp(phone, enteredCode);
+      if (channel === 'whatsapp' && !otpId) throw new Error('Request a new WhatsApp code.');
+      await verifyOtp(phone, enteredCode, channel, otpId);
 
       // Location is optional here; if unavailable the customer selects an
       // accurate doorstep address before submitting a booking.
@@ -125,7 +130,7 @@ export default function OtpScreen() {
       const message = String(e?.message || 'Verification failed. Check the code and try again.');
       if (e?.status === 400 && /INVALID_OTP|invalid or has expired/i.test(message)) {
         setOtp(Array(OTP_LENGTH).fill(''));
-        setError('Code incorrect or expired. Enter the latest SMS code, or request a new one.');
+        setError(`Code incorrect or expired. Enter the latest ${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} code, or request a new one.`);
         inputRefs.current[0]?.focus();
       } else {
         setError(message);
@@ -138,17 +143,21 @@ export default function OtpScreen() {
   };
 
   const handleResend = async () => {
-    if (resendTimer > 0 || resending || verifyInFlightRef.current) return;
+    if (resendTimer > 0 || resendInFlight.current || verifyInFlightRef.current || !phone) return;
+    resendInFlight.current = true;
     setResending(true);
     try {
-      await sendOtp(phone!);
+      const sent = await sendOtp(phone, channel);
+      if (channel === 'whatsapp' && !sent?.otpId) throw new Error('Unable to start WhatsApp verification.');
+      setOtpId(sent?.otpId || '');
       setOtp(Array(OTP_LENGTH).fill(''));
-      setResendTimer(RESEND_SECONDS);
+      setResendTimer(resendSeconds);
       setError('');
       inputRefs.current[0]?.focus();
-    } catch {
-      setError('Failed to resend OTP. Try again.');
+    } catch (err: any) {
+      setError(err?.message || 'Failed to resend OTP. Try again.');
     } finally {
+      resendInFlight.current = false;
       setResending(false);
     }
   };
@@ -173,7 +182,7 @@ export default function OtpScreen() {
           {/* Title */}
           <Text style={styles.title}>Verify OTP</Text>
           <Text style={styles.subtitle}>
-            {"We've sent a 6-digit code to\n"}
+            {`Requested a 6-digit ${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} code for\n`}
             <Text style={styles.phoneHighlight}>{maskedPhone}</Text>
           </Text>
 

@@ -19,7 +19,6 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import { useAuth } from '../../src/context/AuthContext';
 import { CUSTOMER_AUTH_ENABLED } from '../../src/config/features';
-import { useWallet } from '../../src/hooks/useWallet';
 import { Typography, Shadows } from '../../src/constants/theme';
 import { LayoutConstants, getScrollBottomPadding, getHeaderTopPadding } from '../../src/constants/layout';
 import { useMyBookings } from '../../src/hooks/useMyBookings';
@@ -76,7 +75,6 @@ function MenuItem({ iconName, IconComponent, label, desc, onPress, hideChevron }
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
-  const { balance } = useWallet();
   const { language, toggleLanguage, t } = useLanguage();
 
   const { data: bookings = [] } = useMyBookings();
@@ -204,7 +202,7 @@ export default function ProfileScreen() {
           <Pressable
             onPress={() => router.push('/profile/wallet')}
             accessibilityRole="button"
-            accessibilityLabel={`Wallet Balance: ₹${balance}`}
+            accessibilityLabel="Wallet information: unavailable"
           >
             <View style={styles.profileWalletCard}>
               <View style={styles.profileWalletLeft}>
@@ -215,20 +213,20 @@ export default function ProfileScreen() {
                   <View style={styles.profileWalletTitleRow}>
                     <Text style={styles.profileWalletTitle}>HomeEase Wallet</Text>
                     <View style={styles.walletActiveBadge}>
-                      <Text style={styles.walletActiveText}>Active</Text>
+                      <Text style={styles.walletActiveText}>Unavailable</Text>
                     </View>
                   </View>
                   <Text style={styles.profileWalletBalance}>
-                    ₹{balance.toLocaleString('en-IN')}
+                    Not available
                   </Text>
                   <Text style={styles.profileWalletSub} numberOfLines={1}>
-                    Instant 1-click checkout & cashbacks
+                    Cash on delivery is available
                   </Text>
                 </View>
               </View>
 
               <View style={styles.profileWalletBtn}>
-                <Text style={styles.profileWalletBtnText}>+ Top Up</Text>
+                <Text style={styles.profileWalletBtnText}>Details</Text>
               </View>
             </View>
           </Pressable>
@@ -262,7 +260,7 @@ export default function ProfileScreen() {
               IconComponent={Ionicons}
               iconName="card-outline"
               label="Payment Methods"
-              desc="Cards, UPI and wallet options"
+              desc="Cash on delivery"
               onPress={() => router.push('/profile/payments')}
             />
 
