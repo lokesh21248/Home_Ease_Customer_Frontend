@@ -651,11 +651,9 @@ export default function ServiceDetailsScreen() {
           </View>
         ) : null}
 
-        {/* Service Name, Description, Price & Duration */}
+        {/* Service Name, Price & Duration, Description */}
         <View style={styles.sectionCard}>
           <Text style={styles.serviceTitle}>{serviceTitle}</Text>
-          {distinctSubtitle ? <Text style={styles.serviceSubtitle}>{distinctSubtitle}</Text> : null}
-          {description ? <Text style={styles.description}>{description}</Text> : null}
 
           {/* Rating, Price & Duration */}
           <View style={styles.statsRow}>
@@ -683,6 +681,10 @@ export default function ServiceDetailsScreen() {
               ) : null}
             </View>
           </View>
+
+          {/* Description immediately below the price */}
+          {distinctSubtitle ? <Text style={styles.serviceSubtitle}>{distinctSubtitle}</Text> : null}
+          {description ? <Text style={styles.description}>{description}</Text> : null}
 
           {/* Quantity selector */}
           <View style={styles.quantityRow}>
@@ -1166,7 +1168,7 @@ const styles = StyleSheet.create({
   serviceSubtitle: {
     fontSize: 13.5,
     color: '#475569',
-    marginTop: 4,
+    marginTop: 10,
     lineHeight: 19,
   },
   description: {
@@ -1179,7 +1181,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 12,
+    marginTop: 8,
     gap: 8,
   },
   priceValue: {
