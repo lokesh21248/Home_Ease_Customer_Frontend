@@ -149,12 +149,12 @@ test('procedural 3D scooter and female rider use pure Three.js geometry with zer
   assert.match(sceneSrc, /pointerEvents="none"/);
 });
 
-test('feature flag defaults to false and GoogleMapView keeps legacy marker fallback', () => {
+test('3D scooter tracking is enabled by default, supports explicit rollback, and keeps legacy marker fallback', () => {
   const featuresSrc = readRel('src/config/features.ts');
   const mapSrc = readRel('src/components/map/GoogleMapView.tsx');
   const overlaySrc = readRel('src/components/map/WorkerScooterOverlay.tsx');
 
-  assert.match(featuresSrc, /EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED === 'true'/);
+  assert.match(featuresSrc, /EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED !== 'false'/);
   assert.match(mapSrc, /SCOOTER_3D_TRACKING_ENABLED/);
   assert.match(mapSrc, /!use3DScooter/);
   assert.match(mapSrc, /<MovingWorkerWoman3D/);
