@@ -80,7 +80,7 @@ export function ExploreServicesGrid({ services, isLoading, isError, onRetry, onS
   const { width, fontScale, height } = useWindowDimensions();
   const { t } = useLanguage();
   const columns = width / fontScale < 300 ? 2 : 3;
-  const cardWidth = Math.floor((width - 32 - (columns - 1) * 7) / columns);
+  const cardWidth = Math.floor((width - GRID_PADDING * 2 - (columns - 1) * GRID_GAP) / columns);
 
   return (
     <View style={[styles.container, height < 750 && { marginTop: 2 }]}>
@@ -114,22 +114,24 @@ export function ExploreServicesGrid({ services, isLoading, isError, onRetry, onS
   );
 }
 
+const GRID_PADDING = 12;
+const GRID_GAP = 6;
 const BLUE = '#075EE7';
 const NAVY = '#0C1734';
 const font = Typography.fontFamily;
 const styles = StyleSheet.create({
-  container: { marginTop: 13, paddingHorizontal: 16 },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 7 },
+  container: { marginTop: 13, paddingHorizontal: GRID_PADDING },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 7, marginHorizontal: 4 },
   accent: { width: 4, borderRadius: 3, height: 19, backgroundColor: '#155EEF' },
   title: { flex: 1, fontFamily: font.extraBold, color: NAVY, fontSize: 19, letterSpacing: -0.3 },
   link: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, maxWidth: '40%' },
   linkText: { fontSize: 14, flexShrink: 1, fontFamily: font.bold, color: BLUE },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', columnGap: GRID_GAP, rowGap: 8 },
   card: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E4E8EF',
-    padding: 6, elevation: 3, shadowColor: '#162445', shadowOpacity: 0.11, shadowRadius: 4, shadowOffset: { width: 0, height: 3 } },
+    padding: 5, elevation: 3, shadowColor: '#162445', shadowOpacity: 0.11, shadowRadius: 4, shadowOffset: { width: 0, height: 3 } },
   selected: { borderColor: BLUE, shadowColor: BLUE, shadowOpacity: 0.15 },
   details: { flexGrow: 1 },
-  photo: { width: '100%', aspectRatio: 1, borderRadius: 11, overflow: 'hidden',
+  photo: { width: '100%', aspectRatio: 0.96, borderRadius: 11, overflow: 'hidden',
     backgroundColor: '#EBF3FC', alignItems: 'center', justifyContent: 'center' },
   name: { marginTop: 6, paddingHorizontal: 3, minHeight: 35, color: NAVY, fontFamily: font.bold, fontSize: 14.5,
     lineHeight: 17.5, letterSpacing: -0.2 },
