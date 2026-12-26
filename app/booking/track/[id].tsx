@@ -43,6 +43,7 @@ import { GoogleMapTracker } from '../../../src/components/map/GoogleMapTracker';
 import { TrackingMapControls } from '../../../src/components/map/TrackingMapControls';
 import { GoogleMapHandle } from '../../../src/components/map/GoogleMapView';
 import { useLiveTracking } from '../../../src/hooks/useLiveTracking';
+import { createArrivalPinReader } from '../../../src/services/arrivalPin';
 import { shouldAcceptBookingStageTransition } from '../../../src/services/trackingRecovery';
 import { useCustomerLocation } from '../../../src/hooks/useCustomerLocation';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../../src/constants/theme';
@@ -66,7 +67,11 @@ export default function TrackingScreen() {
 
   const [booking, setBooking] = useState<Booking | null>(null);
   const [pinCopied, setPinCopied] = useState(false);
-  const [servicePin, setServicePin] = useState<string | null>(null);
+  const [pinResult, setPinResult] = useState<{ scope: string; pin: string } | null>(null);
+  const pinScope = id && booking?.bookingId === id && booking.status === 'ARRIVED'
+    ? JSON.stringify([id, booking.workerId ?? null]) : null;
+  const servicePin = pinResult?.scope === pinScope ? pinResult?.pin ?? null : null;
+  const pinReader = useRef<ReturnType<typeof createArrivalPinReader> | null>(null);
   const [isFetchingPin, setIsFetchingPin] = useState(false);
   const [pinFetchError, setPinFetchError] = useState<string | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
@@ -131,23 +136,32 @@ export default function TrackingScreen() {
     }
   }, [id]);
 
-  // 2b. Fetch Service Start PIN (Only authorized customer, when status is ARRIVED)
-  const fetchServicePin = useCallback(async () => {
-    if (!id) return;
+  // One automatic request per arrival. A failed read waits for the existing Retry button.
+  const fetchServicePin = useCallback(() => {
+    if (!pinReader.current) return;
     setIsFetchingPin(true);
     setPinFetchError(null);
-    try {
-      const response = await bookingApi.getServicePin(id);
-      if (response?.pinCode) {
-        setServicePin(response.pinCode);
-      }
-    } catch (err: any) {
-      console.warn('[TrackingScreen] Could not fetch service PIN:', err?.message);
-      setPinFetchError(err?.message || 'Failed to retrieve PIN');
-    } finally {
+    void pinReader.current.read();
+  }, []);
+
+  useEffect(() => {
+    setPinResult(null);
+    setPinFetchError(null);
+    setIsFetchingPin(false);
+    setPinCopied(false);
+    if (!id || !pinScope) return;
+    const reader = createArrivalPinReader(id, bookingApi.getServicePin, ({ pin, failed }) => {
       setIsFetchingPin(false);
-    }
-  }, [id]);
+      if (failed || !pin) setPinFetchError('Failed to retrieve PIN');
+      else setPinResult({ scope: pinScope, pin });
+    });
+    pinReader.current = reader;
+    fetchServicePin();
+    return () => {
+      reader.close();
+      pinReader.current = null;
+    };
+  }, [id, pinScope, fetchServicePin]);
 
   // Polling with fast cadence on SEARCHING / ARRIVED / ACCEPTED
   useEffect(() => {
@@ -166,23 +180,6 @@ export default function TrackingScreen() {
     };
   }, [fetchBooking, booking?.status]);
 
-  // Automatic retrieval of PIN when status is ARRIVED, and clearing on IN_PROGRESS
-  useEffect(() => {
-    if (booking?.status === 'ARRIVED') {
-      if (!servicePin && !isFetchingPin) {
-        void fetchServicePin();
-      }
-    } else if (
-      booking?.status === 'IN_PROGRESS' ||
-      booking?.status === 'COMPLETED' ||
-      booking?.status === 'CANCELLED'
-    ) {
-      if (servicePin) {
-        setServicePin(null);
-      }
-    }
-  }, [booking?.status, servicePin, isFetchingPin, fetchServicePin]);
-
   // Mirror current booking status in a ref so delayed socket events never trigger duplicate PIN calls.
   const bookingStatusRef = useRef<string | undefined>(booking?.status);
   bookingStatusRef.current = booking?.status;
@@ -199,15 +196,11 @@ export default function TrackingScreen() {
         if (!shouldAcceptBookingStageTransition(bookingStatusRef.current, 'ARRIVED')) {
           return;
         }
-        const alreadyArrived = bookingStatusRef.current === 'ARRIVED';
         if (id) TrackingLifecycleManager.getInstance().markArrived(id);
         setBooking((prev) => {
           if (!prev || !shouldAcceptBookingStageTransition(prev.status, 'ARRIVED')) return prev;
           return { ...prev, status: 'ARRIVED' };
         });
-        if (!alreadyArrived) {
-          void fetchServicePin();
-        }
       } else if (
         eventStatus === 'IN_PROGRESS' ||
         eventStatus === 'SERVICE_STARTED' ||
@@ -215,7 +208,7 @@ export default function TrackingScreen() {
       ) {
         if (id) TrackingLifecycleManager.getInstance().stopTracking(id, 'IN_PROGRESS');
         setBooking((prev) => (prev && shouldAcceptBookingStageTransition(prev.status, 'IN_PROGRESS') ? { ...prev, status: 'IN_PROGRESS' } : prev));
-        setServicePin(null);
+        setPinResult(null);
       } else if (
         eventStatus === 'COMPLETED' ||
         eventStatus === 'SERVICE_COMPLETED' ||
@@ -258,7 +251,7 @@ export default function TrackingScreen() {
       }
       void fetchBooking();
     },
-    [id, fetchBooking, fetchServicePin],
+    [id, fetchBooking],
   );
 
   useEffect(() => {
@@ -2612,24 +2605,6 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: '#EFF6FF',
     marginLeft: 8,
-  },
-  devSimulateBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    backgroundColor: '#F5F3FF',
-    borderRadius: BorderRadius.md,
-    borderWidth: 1,
-    borderColor: '#DDD6FE',
-    marginBottom: 14,
-    gap: 6,
-  },
-  devSimulateBtnText: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: 12,
-    color: '#7C3AED',
   },
 
   // Timeline

@@ -93,7 +93,7 @@ class ServicePersonTrackingManager {
       this.broadcastCount = 0;
       this.lastBroadcastTime = 0;
       this.callbacks.onStatusChange?.(true);
-      void this.handleNewPosition(initial.coords, currentGeneration);
+      void this.handleNewPosition(initial.coords, initial.timestamp, currentGeneration);
 
       if (currentGeneration !== this.generation) {
         return { success: false, message: 'Tracking start was cancelled.' };
@@ -106,7 +106,7 @@ class ServicePersonTrackingManager {
           distanceInterval: 5,
         },
         (location) => {
-          void this.handleNewPosition(location.coords, currentGeneration);
+          void this.handleNewPosition(location.coords, location.timestamp, currentGeneration);
         },
       );
       return { success: true, message: 'GPS sharing started.' };
@@ -121,14 +121,17 @@ class ServicePersonTrackingManager {
   private isAcceptableLocation(coords: Location.LocationObjectCoords): boolean {
     return (
       isValidCoordinate(coords.latitude, coords.longitude) &&
+      !(coords.latitude === 0 && coords.longitude === 0) &&
       coords.accuracy !== null &&
       Number.isFinite(coords.accuracy) &&
-      coords.accuracy <= 100
+      coords.accuracy >= 0 &&
+      coords.accuracy <= 50
     );
   }
 
   private async handleNewPosition(
     coords: Location.LocationObjectCoords,
+    deviceTimestamp: number,
     currentGeneration: number,
   ): Promise<void> {
     if (
@@ -140,7 +143,12 @@ class ServicePersonTrackingManager {
     }
 
     const accuracy = coords.accuracy;
-    if (!this.isAcceptableLocation(coords) || accuracy === null) {
+    if (
+      !this.isAcceptableLocation(coords) ||
+      accuracy === null ||
+      !Number.isFinite(deviceTimestamp) ||
+      deviceTimestamp <= 0
+    ) {
       if (!this.accuracyWarningShown) {
         this.callbacks.onError?.('Waiting for an accurate GPS fix before sharing location.');
         this.accuracyWarningShown = true;
@@ -156,13 +164,17 @@ class ServicePersonTrackingManager {
         : previous
           ? calculateBearing(previous.latitude, previous.longitude, coords.latitude, coords.longitude)
           : 0;
+    const rawSpeedMps =
+      coords.speed !== null && Number.isFinite(coords.speed) && coords.speed >= 0 && coords.speed <= 70
+        ? coords.speed
+        : null;
     const location: ServicePersonLocation = {
       latitude: coords.latitude,
       longitude: coords.longitude,
       bearing,
-      speed: coords.speed !== null && coords.speed >= 0 ? coords.speed * 3.6 : null,
+      speed: rawSpeedMps,
       accuracy,
-      timestamp: Date.now(),
+      timestamp: deviceTimestamp,
     };
 
     if (
