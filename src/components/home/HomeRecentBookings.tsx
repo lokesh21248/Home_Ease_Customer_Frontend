@@ -94,7 +94,11 @@ export function HomeRecentBookings() {
               <View style={styles.cardFooter}>
                 <Text style={styles.priceText}>₹{item.totalAmount}</Text>
                 <Text style={styles.actionText}>
-                  {isOngoing ? 'Track Live →' : 'Rebook →'}
+                  {isOngoing
+                    ? item.bookingType === 'SCHEDULED'
+                      ? 'View Details →'
+                      : 'Track Live →'
+                    : 'Rebook →'}
                 </Text>
               </View>
             </Pressable>

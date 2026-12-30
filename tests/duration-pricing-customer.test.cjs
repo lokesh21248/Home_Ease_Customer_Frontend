@@ -88,8 +88,9 @@ test('Customer screens wire blue-and-white duration cards, slot validation, and 
   assert.equal(detail.includes('computeIntervalPriceForMinutes('), true);
 
   const dt = readRel('app/booking/date-time.tsx');
-  assert.equal(dt.includes('getCapacitySlots(\n              serviceId,\n              pincode,\n              selectedDateStr,\n              estMins') || dt.includes('getCapacitySlots('), true);
-  assert.equal(dt.includes('durationMinutes'), false); // uses positional 4th/5th param to client
+  assert.equal(dt.includes('getAvailableSlots(') && dt.includes('holdSlot('), true);
+  assert.equal(dt.includes('estMins'), true);
+  assert.equal(dt.includes('durationMinutes'), false); // uses positional param to client
   const client = readRel('src/api/client.ts');
   assert.equal(client.includes('validateBeforeBooking'), true);
   assert.equal(client.includes('approveBookingExtension'), true);

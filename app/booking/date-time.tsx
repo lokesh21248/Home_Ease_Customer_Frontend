@@ -111,13 +111,20 @@ export default function DateTimeScreen() {
   // --- Scheduled Booking State ---
   const [availableDates, setAvailableDates] = useState<AvailableDate[]>([]);
   const [datesLoading, setDatesLoading] = useState(false);
+  const [datesError, setDatesError] = useState('');
+  const [datesRetryTick, setDatesRetryTick] = useState(0);
   const [selectedDateStr, setSelectedDateStr] = useState<string>('');
   const [availableSlots, setAvailableSlots] = useState<AvailableSlot[]>([]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [slotsError, setSlotsError] = useState('');
+  const [slotsRetryTick, setSlotsRetryTick] = useState(0);
   const [selectedSlotTime, setSelectedSlotTime] = useState<string | null>(null);
+  const [holdError, setHoldError] = useState('');
   const [holdSecondsRemaining, setHoldSecondsRemaining] = useState<number>(0);
   const [isHoldingSlot, setIsHoldingSlot] = useState<boolean>(false);
+  const proceedingToSummaryRef = React.useRef(false);
+  const activeHoldRef = React.useRef(cart.activeHold);
+  activeHoldRef.current = cart.activeHold;
 
   const firstItem = cart.items[0];
   const serviceId =
@@ -182,35 +189,31 @@ export default function DateTimeScreen() {
     };
   }, [userLat, userLng, serviceId, subServiceId]);
 
-  // 2. Fetch Available Dates for Scheduled Booking
+  // 2. Fetch Available Dates for Scheduled Booking (real backend availability only — no fake fallback, no auto-selection)
   useEffect(() => {
     let mounted = true;
     const fetchDates = async () => {
       setDatesLoading(true);
+      setDatesError('');
       try {
-        const dates = await bookingApi.getAvailableDates(serviceId, subServiceId, advanceBookingDays);
-        if (mounted && dates.length > 0) {
-          setAvailableDates(dates);
-          const firstAvailable = dates.find((d) => d.available) || dates[0];
-          setSelectedDateStr(firstAvailable.date);
-        }
-      } catch (err) {
-        // Fallback next 7 days if network error
+        const dates = await bookingApi.getAvailableDates(
+          serviceId,
+          subServiceId,
+          advanceBookingDays,
+          estMins
+        );
         if (mounted) {
-          const fallback = Array.from({ length: 7 }, (_, i) => {
-            const d = new Date();
-            d.setDate(d.getDate() + i);
-            return {
-              date: d.toISOString().split('T')[0],
-              dayName: i === 0 ? 'Today' : d.toLocaleDateString('en-US', { weekday: 'short' }),
-              monthName: d.toLocaleDateString('en-US', { month: 'short' }),
-              dayOfMonth: d.getDate(),
-              available: true,
-              availableSlotsCount: 8,
-            };
-          });
-          setAvailableDates(fallback);
-          setSelectedDateStr(fallback[0].date);
+          setAvailableDates(Array.isArray(dates) ? dates : []);
+        }
+      } catch (err: any) {
+        if (mounted) {
+          setAvailableDates([]);
+          setSelectedDateStr('');
+          setAvailableSlots([]);
+          setSelectedSlotTime(null);
+          setDatesError(
+            err?.message || 'Unable to load available dates from server. Please retry.'
+          );
         }
       } finally {
         if (mounted) setDatesLoading(false);
@@ -221,9 +224,25 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [serviceId, subServiceId]);
+  }, [serviceId, subServiceId, advanceBookingDays, estMins, datesRetryTick]);
 
-  // Active Hold Countdown Timer (Phase 1 / Phase 4)
+  // Release temporary hold if user leaves Date & Time screen without proceeding to summary
+  useEffect(() => {
+    return () => {
+      if (
+        !proceedingToSummaryRef.current &&
+        activeHoldRef.current?.holdId &&
+        activeHoldRef.current?.lockToken
+      ) {
+        const { holdId, lockToken } = activeHoldRef.current;
+        bookingApi.releaseHold(holdId, lockToken).catch(() => {});
+        setActiveHold(null);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Active Hold Countdown Timer
   useEffect(() => {
     if (!cart.activeHold?.expiresAt) {
       setHoldSecondsRemaining(0);
@@ -235,6 +254,8 @@ export default function DateTimeScreen() {
       setHoldSecondsRemaining(remaining);
       if (remaining <= 0) {
         setActiveHold(null);
+        setSelectedSlotTime(null);
+        setHoldError('Your temporary slot reservation expired. Please select a slot again.');
       }
     };
     updateCountdown();
@@ -242,48 +263,65 @@ export default function DateTimeScreen() {
     return () => clearInterval(timer);
   }, [cart.activeHold?.expiresAt, setActiveHold]);
 
-  const handleSelectSlot = async (slotTime: string) => {
-    setSelectedSlotTime(slotTime);
+  const handleSelectDate = (dateStr: string) => {
+    if (dateStr === selectedDateStr) return;
+    if (activeHoldRef.current?.holdId && activeHoldRef.current?.lockToken) {
+      bookingApi
+        .releaseHold(activeHoldRef.current.holdId, activeHoldRef.current.lockToken)
+        .catch(() => {});
+      setActiveHold(null);
+    }
+    setHoldError('');
+    setSelectedDateStr(dateStr);
+    setSelectedSlotTime(null);
+    setAvailableSlots([]);
+  };
+
+  const handleSelectSlot = async (slot: AvailableSlot) => {
+    if (!slot.available || isHoldingSlot) return;
     if (!serviceId || !selectedDateStr) return;
 
+    setHoldError('');
     setIsHoldingSlot(true);
     try {
-      const pincode = (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '');
-      if (pincode.length === 6) {
-        // Release previous hold if switching to a different slot
-        if (
-          cart.activeHold?.holdId &&
-          cart.activeHold?.lockToken &&
-          cart.activeHold?.startTime !== slotTime.split(/[-–]/)[0].trim()
-        ) {
-          bookingApi
-            .releaseHold(cart.activeHold.holdId, cart.activeHold.lockToken)
-            .catch(() => {
-              // Best-effort release — backend sweeper handles cleanup if this fails
-            });
-          setActiveHold(null);
-        }
+      // Release previous hold if switching to a different slot
+      const prevHold = activeHoldRef.current;
+      if (prevHold?.holdId && prevHold?.lockToken) {
+        bookingApi.releaseHold(prevHold.holdId, prevHold.lockToken).catch(() => {});
+        setActiveHold(null);
+      }
 
-        const hold = await bookingApi.holdSlot(
-          serviceId,
-          selectedDateStr,
-          slotTime,
-          pincode,
-          undefined,
-          estMins
-        );
-        if (hold && hold.holdId) {
-          setActiveHold(hold);
-        }
+      // Worker-slot reservation does NOT depend on customer pincode
+      const hold = await bookingApi.holdSlot(
+        serviceId,
+        selectedDateStr,
+        slot.time,
+        undefined,
+        undefined,
+        estMins,
+        subServiceId
+      );
+      if (hold && hold.holdId && hold.lockToken) {
+        setActiveHold(hold);
+        setSelectedSlotTime(slot.time);
+      } else {
+        throw new Error('Could not reserve this slot. Please try again.');
       }
     } catch (err: any) {
-      console.warn('[DateTimeScreen] Slot hold notice:', err?.message || err);
+      setSelectedSlotTime(null);
+      setActiveHold(null);
+      const msg =
+        err?.status === 409
+          ? err?.message || 'This slot was just reserved by another customer. Please choose another slot.'
+          : err?.message || 'Unable to reserve this time slot. Please try again.';
+      setHoldError(msg);
+      setSlotsRetryTick((t) => t + 1);
     } finally {
       setIsHoldingSlot(false);
     }
   };
 
-  // 3. Fetch Dynamic Available Slots for the selected date
+  // 3. Fetch Dynamic Available Slots for the manually selected date (NO pincode filter, NO auto-select/auto-hold)
   useEffect(() => {
     if (!selectedDateStr) return;
     let mounted = true;
@@ -291,64 +329,23 @@ export default function DateTimeScreen() {
       setSlotsLoading(true);
       setSlotsError('');
       try {
-        const pincode = (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '');
-        if (serviceId && pincode.length === 6) {
-          try {
-            const capacitySlots = await bookingApi.getCapacitySlots(
-              serviceId,
-              pincode,
-              selectedDateStr,
-              estMins
-            );
-            if (mounted && capacitySlots.length > 0) {
-              const mapped: AvailableSlot[] = capacitySlots.map((cs) => ({
-                time: cs.timeSlot,
-                startTime: cs.startTime,
-                endTime: cs.endTime,
-                available: cs.available && isSlotValidForDate(cs.timeSlot, selectedDateStr),
-                period: cs.startTime.startsWith('0') || cs.startTime.startsWith('10') || cs.startTime.startsWith('11') ? 'MORNING' : 'AFTERNOON',
-                availableWorkersCount: cs.availableCapacity,
-              }));
-              setAvailableSlots(mapped);
-              const firstOpen = mapped.find((s) => s.available);
-              if (firstOpen) {
-                handleSelectSlot(firstOpen.time);
-              } else {
-                setSelectedSlotTime(null);
-              }
-              setSlotsLoading(false);
-              return;
-            }
-          } catch {
-            // Fallback to standard dynamic slots if capacity endpoint is in migration
-          }
-        }
-
-        const customerPincode =
-          (cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '') || undefined;
         const slots = await bookingApi.getAvailableSlots(
           selectedDateStr,
           serviceId,
           subServiceId,
-          customerPincode,
+          undefined,
           estMins
         );
         if (mounted) {
-          const mapped: AvailableSlot[] = slots.map((s) => ({
+          const mapped: AvailableSlot[] = (Array.isArray(slots) ? slots : []).map((s) => ({
             ...s,
             available: s.available && isSlotValidForDate(s.time, selectedDateStr, minNoticeMinutes),
           }));
           setAvailableSlots(mapped);
-          const firstOpen = mapped.find((s) => s.available);
-          if (firstOpen) {
-            handleSelectSlot(firstOpen.time);
-          } else {
-            setSelectedSlotTime(null);
-          }
         }
       } catch (err: any) {
         if (mounted) {
-          setSlotsError('Could not load slots for this date.');
+          setSlotsError(err?.message || 'Could not load time slots for this date. Please retry.');
           setAvailableSlots([]);
           setSelectedSlotTime(null);
         }
@@ -361,12 +358,11 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [selectedDateStr, serviceId, subServiceId, estMins, cart.selectedAddress?.pincode, userLoc.address?.pincode]);
+  }, [selectedDateStr, serviceId, subServiceId, estMins, minNoticeMinutes, slotsRetryTick]);
 
   const handleContinue = () => {
     if (mode === 'INSTANT') {
       setBookingType('INSTANT', instantEtaMinutes);
-      // Set slot as current time for instant booking
       const now = new Date();
       const slotObj: TimeSlot = {
         time: 'Immediate Dispatch',
@@ -374,10 +370,19 @@ export default function DateTimeScreen() {
         date: now.toISOString().split('T')[0],
       };
       setSlot(slotObj, now.toISOString().split('T')[0]);
+      proceedingToSummaryRef.current = true;
       router.push('/booking/summary');
     } else {
+      if (!selectedDateStr) {
+        setHoldError('Please select a date first.');
+        return;
+      }
       if (!selectedSlotTime || !isSlotValidForDate(selectedSlotTime, selectedDateStr, minNoticeMinutes)) {
-        alert(`Please select an available time slot at least ${minNoticeMinutes} minutes in advance.`);
+        setHoldError(`Please select an available time slot at least ${minNoticeMinutes} minutes in advance.`);
+        return;
+      }
+      if (!cart.activeHold?.holdId || !cart.activeHold?.lockToken) {
+        setHoldError('Please tap a slot to reserve it before continuing.');
         return;
       }
       setBookingType('SCHEDULED');
@@ -387,6 +392,7 @@ export default function DateTimeScreen() {
         date: selectedDateStr,
       };
       setSlot(slotObj, selectedDateStr);
+      proceedingToSummaryRef.current = true;
       router.push('/booking/summary');
     }
   };
@@ -595,6 +601,24 @@ export default function DateTimeScreen() {
               <Text style={styles.sectionTitle}>Select Date</Text>
               {datesLoading ? (
                 <ActivityIndicator color={Colors.primary} style={{ marginTop: 15 }} />
+              ) : datesError ? (
+                <View style={styles.errorBox}>
+                  <AlertCircle size={18} color="#EF4444" />
+                  <Text style={[styles.errorText, { flex: 1 }]}>{datesError}</Text>
+                  <TouchableOpacity
+                    style={styles.retryBtn}
+                    onPress={() => setDatesRetryTick((t) => t + 1)}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.retryBtnText}>Retry</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : availableDates.length === 0 ? (
+                <View style={styles.noSlotsBox}>
+                  <Text style={styles.noSlotsText}>
+                    No partners have open scheduled dates right now.
+                  </Text>
+                </View>
               ) : (
                 <ScrollView
                   horizontal
@@ -613,11 +637,11 @@ export default function DateTimeScreen() {
                         ]}
                         onPress={() => {
                           if (d.available) {
-                            setSelectedDateStr(d.date);
-                            setSelectedSlotTime(null);
+                            handleSelectDate(d.date);
                           }
                         }}
                         disabled={!d.available}
+                        accessibilityState={{ disabled: !d.available, selected: isSelected }}
                       >
                         <Text
                           style={[
@@ -661,7 +685,13 @@ export default function DateTimeScreen() {
                 <Text style={styles.slotSubtext}>Calculated from partner availability</Text>
               </View>
 
-              {slotsLoading ? (
+              {!selectedDateStr ? (
+                <View style={styles.noSlotsBox}>
+                  <Text style={styles.noSlotsText}>
+                    Tap an available date above to view open time slots.
+                  </Text>
+                </View>
+              ) : slotsLoading ? (
                 <View style={styles.loaderBox}>
                   <ActivityIndicator color={Colors.primary} />
                   <Text style={styles.loadingText}>Checking real-time partner schedules...</Text>
@@ -669,49 +699,82 @@ export default function DateTimeScreen() {
               ) : slotsError ? (
                 <View style={styles.errorBox}>
                   <AlertCircle size={18} color="#EF4444" />
-                  <Text style={styles.errorText}>{slotsError}</Text>
+                  <Text style={[styles.errorText, { flex: 1 }]}>{slotsError}</Text>
+                  <TouchableOpacity
+                    style={styles.retryBtn}
+                    onPress={() => setSlotsRetryTick((t) => t + 1)}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.retryBtnText}>Retry</Text>
+                  </TouchableOpacity>
                 </View>
-              ) : availableSlots.filter((s) => s.available && isSlotValidForDate(s.time, selectedDateStr)).length === 0 ? (
+              ) : availableSlots.length === 0 ? (
                 <View style={styles.noSlotsBox}>
-                  <Text style={styles.noSlotsText}>No slots open on this date. Please select another date.</Text>
+                  <Text style={styles.noSlotsText}>
+                    No partners are available on this date. Please select another date.
+                  </Text>
                 </View>
               ) : (
-                <View style={styles.slotsGrid}>
-                  {availableSlots
-                    .filter((s) => s.available && isSlotValidForDate(s.time, selectedDateStr)) // Requirement: "Hide unavailable slots"
-                    .map((slot) => {
+                <>
+                  {holdError ? (
+                    <View style={[styles.errorBox, { marginBottom: 10 }]}>
+                      <AlertCircle size={18} color="#EF4444" />
+                      <Text style={[styles.errorText, { flex: 1 }]}>{holdError}</Text>
+                    </View>
+                  ) : null}
+                  {availableSlots.every((s) => !s.available) ? (
+                    <View style={[styles.noSlotsBox, { marginBottom: 10 }]}>
+                      <Text style={styles.noSlotsText}>
+                        All slots on this date are booked or past notice cutoff. Please choose another date.
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.slotsGrid}>
+                    {availableSlots.map((slot) => {
                       const isSelected = selectedSlotTime === slot.time;
+                      const isDisabled = !slot.available || isHoldingSlot;
                       return (
                         <Pressable
                           key={slot.time}
                           style={[
                             styles.slotCard,
                             isSelected && styles.slotCardSelected,
+                            !slot.available && styles.slotCardDisabled,
                           ]}
-                          onPress={() => handleSelectSlot(slot.time)}
+                          disabled={isDisabled}
+                          onPress={() => handleSelectSlot(slot)}
+                          accessibilityState={{ disabled: !slot.available, selected: isSelected }}
                         >
                           <Text
                             style={[
                               styles.slotTimeText,
                               isSelected && styles.slotTimeTextSelected,
+                              !slot.available && styles.slotTimeTextDisabled,
                             ]}
                           >
                             {slot.time}
                           </Text>
-                          {slot.availableWorkersCount > 0 && (
-                            <Text
-                              style={[
-                                styles.slotPartnerCount,
-                                isSelected && { color: 'rgba(255,255,255,0.85)' },
-                              ]}
-                            >
-                              {slot.availableWorkersCount} partner{slot.availableWorkersCount > 1 ? 's' : ''} free
+                          {slot.available ? (
+                            slot.availableWorkersCount > 0 ? (
+                              <Text
+                                style={[
+                                  styles.slotPartnerCount,
+                                  isSelected && { color: 'rgba(255,255,255,0.85)' },
+                                ]}
+                              >
+                                {slot.availableWorkersCount} partner{slot.availableWorkersCount > 1 ? 's' : ''} free
+                              </Text>
+                            ) : null
+                          ) : (
+                            <Text style={styles.slotUnavailableText}>
+                              {slot.reason || 'Unavailable'}
                             </Text>
                           )}
                         </Pressable>
                       );
                     })}
-                </View>
+                  </View>
+                </>
               )}
             </View>
           </View>
@@ -770,14 +833,28 @@ export default function DateTimeScreen() {
           style={[
             styles.continueBtn,
             mode === 'INSTANT' && { backgroundColor: '#059669' },
-            mode === 'SCHEDULED' && (!selectedSlotTime || !availableSlots.some(s => s.time === selectedSlotTime && s.available && isSlotValidForDate(s.time, selectedDateStr))) && { backgroundColor: '#9CA3AF' },
+            mode === 'SCHEDULED' &&
+              (!selectedSlotTime ||
+                isHoldingSlot ||
+                !cart.activeHold?.holdId ||
+                !availableSlots.some(
+                  (s) => s.time === selectedSlotTime && s.available && isSlotValidForDate(s.time, selectedDateStr, minNoticeMinutes)
+                )) && { backgroundColor: '#9CA3AF' },
           ]}
           onPress={handleContinue}
-          disabled={mode === 'SCHEDULED' && (!selectedSlotTime || !availableSlots.some(s => s.time === selectedSlotTime && s.available && isSlotValidForDate(s.time, selectedDateStr)))}
+          disabled={
+            mode === 'SCHEDULED' &&
+            (!selectedSlotTime ||
+              isHoldingSlot ||
+              !cart.activeHold?.holdId ||
+              !availableSlots.some(
+                (s) => s.time === selectedSlotTime && s.available && isSlotValidForDate(s.time, selectedDateStr, minNoticeMinutes)
+              ))
+          }
           activeOpacity={0.85}
         >
           <Text style={styles.continueBtnText}>
-            {mode === 'INSTANT' ? 'Book Now ⚡' : 'Review & Confirm ›'}
+            {mode === 'INSTANT' ? 'Book Now ⚡' : isHoldingSlot ? 'Reserving...' : 'Review & Confirm ›'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -1217,6 +1294,11 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
     borderColor: Colors.primary,
   },
+  slotCardDisabled: {
+    backgroundColor: '#F3F4F6',
+    borderColor: '#E5E7EB',
+    opacity: 0.72,
+  },
   slotTimeText: {
     fontSize: 13,
     fontWeight: '700',
@@ -1225,11 +1307,32 @@ const styles = StyleSheet.create({
   slotTimeTextSelected: {
     color: '#FFFFFF',
   },
+  slotTimeTextDisabled: {
+    color: '#9CA3AF',
+    textDecorationLine: 'line-through',
+  },
   slotPartnerCount: {
     fontSize: 10,
     color: '#059669',
     fontWeight: '600',
     marginTop: 4,
+  },
+  slotUnavailableText: {
+    fontSize: 10,
+    color: '#9CA3AF',
+    fontWeight: '500',
+    marginTop: 4,
+  },
+  retryBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#DC2626',
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
   errorBox: {
     flexDirection: 'row',

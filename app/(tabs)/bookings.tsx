@@ -126,11 +126,17 @@ function BookingCard({
         </View>
         <View style={{ flex: 1 }}>
           <Text style={styles.providerName}>{booking.workerName || 'Awaiting Partner'}</Text>
-          <Text style={styles.providerTitle}>{booking.workerName ? 'Assigned Partner' : 'Finding match...'}</Text>
+          <Text style={styles.providerTitle}>
+            {booking.workerName
+              ? booking.workerPhone
+                ? `Assigned Partner · ${booking.workerPhone}`
+                : 'Assigned Partner'
+              : 'Finding match...'}
+          </Text>
         </View>
       </View>
       
-      {(booking.status === 'SEARCHING' || booking.status === 'ACCEPTED') && booking.pinCode && (
+      {booking.bookingType !== 'SCHEDULED' && (booking.status === 'SEARCHING' || booking.status === 'ACCEPTED') && booking.pinCode && (
         <View style={styles.pinCodeContainer}>
           <Text style={styles.pinCodeLabel}>Share this PIN with partner</Text>
           <Text style={styles.pinCodeValue}>{booking.pinCode}</Text>
@@ -147,7 +153,9 @@ function BookingCard({
                 router.push(`/booking/track/${booking.bookingId}`);
               }}
             >
-              <Text style={styles.actionBtnOutlineText}>Reschedule</Text>
+              <Text style={styles.actionBtnOutlineText}>
+                {booking.bookingType === 'SCHEDULED' ? 'View Details' : 'Track'}
+              </Text>
             </Pressable>
             <Pressable
               style={styles.actionBtnOutline}
@@ -165,7 +173,9 @@ function BookingCard({
             style={styles.actionBtnPrimary}
             onPress={() => router.push(`/booking/track/${booking.bookingId}`)}
           >
-            <Text style={styles.actionBtnPrimaryText}>Track Live</Text>
+            <Text style={styles.actionBtnPrimaryText}>
+              {booking.bookingType === 'SCHEDULED' ? 'View Details' : 'Track Live'}
+            </Text>
           </Pressable>
         )}
         {booking.status === 'COMPLETED' && (

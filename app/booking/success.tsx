@@ -1,32 +1,45 @@
 /**
- * Booking Success Screen — Pronto-style "Booking Confirmed!" screen.
+ * Booking Success Screen.
+ * - INSTANT bookings show live tracking CTAs.
+ * - SCHEDULED bookings show Booking Confirmed details with assigned worker name/phone
+ *   and NEVER show live tracking UI or buttons.
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   Animated,
-  Dimensions,
+  ScrollView,
+  Linking,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import { bookingApi, Booking } from '../../src/api/client';
 import { Colors, Typography, Spacing, BorderRadius, Shadows } from '../../src/constants/theme';
-
-const { width } = Dimensions.get('window');
 
 export default function BookingSuccessScreen() {
   const insets = useSafeAreaInsets();
-  const { bookingId, scheduledAt, serviceName } = useLocalSearchParams<{
-    bookingId: string;
-    scheduledAt: string;
-    serviceName: string;
+  const params = useLocalSearchParams<{
+    bookingId?: string;
+    bookingType?: string;
+    bookingStatus?: string;
+    scheduledAt?: string;
+    scheduledDate?: string;
+    timeSlot?: string;
+    serviceName?: string;
+    workerId?: string;
+    workerName?: string;
+    workerPhone?: string;
+    address?: string;
   }>();
 
+  const [fetchedBooking, setFetchedBooking] = useState<Booking | null>(null);
   const scaleAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -44,71 +57,207 @@ export default function BookingSuccessScreen() {
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [scaleAnim, fadeAnim]);
 
-  const scheduledDate = scheduledAt
-    ? new Date(scheduledAt).toLocaleString('en-IN', {
+  useEffect(() => {
+    if (!params.bookingId) return;
+    // Hydrate real booking details if navigated via deep link or missing worker info
+    if (!params.workerName || !params.bookingType) {
+      bookingApi
+        .getBookingById(params.bookingId)
+        .then((data) => {
+          if (data?.bookingId === params.bookingId) {
+            setFetchedBooking(data);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [params.bookingId, params.workerName, params.bookingType]);
+
+  const effectiveType = String(
+    fetchedBooking?.bookingType || params.bookingType || 'INSTANT'
+  ).toUpperCase();
+  const isScheduled = effectiveType === 'SCHEDULED';
+  const effectiveServiceName =
+    fetchedBooking?.serviceName || params.serviceName || 'Home Service';
+  const effectiveWorkerName = fetchedBooking?.workerName || params.workerName || '';
+  const effectiveWorkerPhone = fetchedBooking?.workerPhone || params.workerPhone || '';
+  const effectiveAddress =
+    fetchedBooking?.customerAddress ||
+    (fetchedBooking as any)?.recipientAddress ||
+    params.address ||
+    '';
+  const effectiveScheduledAt = fetchedBooking?.scheduledAt || params.scheduledAt || '';
+  const effectiveStatus = fetchedBooking?.status || params.bookingStatus || 'CONFIRMED';
+
+  const formattedScheduledDate = (() => {
+    if (params.scheduledDate) return params.scheduledDate;
+    if (!effectiveScheduledAt) return '';
+    try {
+      return new Date(effectiveScheduledAt).toLocaleDateString('en-IN', {
         weekday: 'short',
         day: '2-digit',
         month: 'short',
         year: 'numeric',
+      });
+    } catch {
+      return effectiveScheduledAt;
+    }
+  })();
+
+  const formattedScheduledTime = (() => {
+    if (params.timeSlot) return params.timeSlot;
+    if (!effectiveScheduledAt) return '';
+    try {
+      return new Date(effectiveScheduledAt).toLocaleTimeString('en-IN', {
         hour: '2-digit',
         minute: '2-digit',
-      })
-    : '';
+      });
+    } catch {
+      return '';
+    }
+  })();
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom + 16 }]}>
       <StatusBar style="dark" />
 
-      {/* Success icon */}
-      <View style={styles.topSection}>
-        <Animated.View style={[styles.successCircleOuter, { transform: [{ scale: scaleAnim }] }]}>
-          <LinearGradient
-            colors={['#10B981', '#059669']}
-            style={styles.successCircle}
-          >
-            <Text style={styles.checkMark}>✓</Text>
-          </LinearGradient>
-        </Animated.View>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Success icon */}
+        <View style={styles.topSection}>
+          <Animated.View style={[styles.successCircleOuter, { transform: [{ scale: scaleAnim }] }]}>
+            <LinearGradient colors={['#10B981', '#059669']} style={styles.successCircle}>
+              <Text style={styles.checkMark}>✓</Text>
+            </LinearGradient>
+          </Animated.View>
 
-        <Animated.View style={{ opacity: fadeAnim, alignItems: 'center' }}>
-          <Text style={styles.confirmedTitle}>Booking Confirmed!</Text>
-          <Text style={styles.confirmedSub}>Booking ID</Text>
-          <Text style={styles.bookingId}>#{bookingId}</Text>
-
-          {scheduledDate ? (
-            <Text style={styles.scheduledText}>
-              Your service professional will reach{'\n'}at {scheduledDate}
+          <Animated.View style={{ opacity: fadeAnim, alignItems: 'center', width: '100%' }}>
+            <Text style={styles.confirmedTitle}>Booking Confirmed!</Text>
+            <Text style={styles.confirmedSub}>Booking ID</Text>
+            <Text style={styles.bookingId}>
+              #{params.bookingId ? params.bookingId.substring(0, 8).toUpperCase() : ''}
             </Text>
-          ) : null}
-        </Animated.View>
-      </View>
+
+            {isScheduled ? (
+              <View style={styles.detailsCard}>
+                <View style={styles.statusPill}>
+                  <Ionicons name="calendar-outline" size={14} color={Colors.primary} />
+                  <Text style={styles.statusPillText}>
+                    Scheduled · {effectiveStatus}
+                  </Text>
+                </View>
+
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Service</Text>
+                  <Text style={styles.detailValue}>{effectiveServiceName}</Text>
+                </View>
+
+                {formattedScheduledDate ? (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Scheduled Date</Text>
+                    <Text style={styles.detailValue}>{formattedScheduledDate}</Text>
+                  </View>
+                ) : null}
+
+                {formattedScheduledTime ? (
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>Scheduled Time</Text>
+                    <Text style={styles.detailValue}>{formattedScheduledTime}</Text>
+                  </View>
+                ) : null}
+
+                {effectiveWorkerName ? (
+                  <View style={styles.workerBox}>
+                    <View style={styles.workerAvatar}>
+                      <Text style={styles.workerAvatarText}>
+                        {effectiveWorkerName.charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.workerRoleLabel}>Assigned Partner</Text>
+                      <Text style={styles.workerName}>{effectiveWorkerName}</Text>
+                      {effectiveWorkerPhone ? (
+                        <Text style={styles.workerPhone}>{effectiveWorkerPhone}</Text>
+                      ) : null}
+                    </View>
+                    {effectiveWorkerPhone ? (
+                      <TouchableOpacity
+                        style={styles.callBtn}
+                        onPress={() => Linking.openURL(`tel:${effectiveWorkerPhone}`)}
+                        accessibilityRole="button"
+                        accessibilityLabel="Call assigned partner"
+                      >
+                        <Ionicons name="call" size={18} color="#FFFFFF" />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ) : null}
+
+                {effectiveAddress ? (
+                  <View style={[styles.detailRow, { marginTop: 10 }]}>
+                    <Text style={styles.detailLabel}>Service Address</Text>
+                    <Text style={styles.detailValue} numberOfLines={3}>
+                      {effectiveAddress}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : formattedScheduledDate ? (
+              <Text style={styles.scheduledText}>
+                Your service professional will reach{'\n'}on {formattedScheduledDate}
+                {formattedScheduledTime ? ` at ${formattedScheduledTime}` : ''}
+              </Text>
+            ) : null}
+          </Animated.View>
+        </View>
+      </ScrollView>
 
       {/* Buttons */}
       <Animated.View style={[styles.bottomSection, { opacity: fadeAnim }]}>
-        <TouchableOpacity
-          style={styles.trackBtn}
-          onPress={() => router.push(`/booking/track/${bookingId}`)}
-          activeOpacity={0.85}
-        >
-          <LinearGradient
-            colors={['#2563EB', '#1D4ED8']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.trackBtnGradient}
+        {isScheduled ? (
+          <TouchableOpacity
+            style={styles.trackBtn}
+            onPress={() => router.replace('/(tabs)/bookings')}
+            activeOpacity={0.85}
           >
-            <Text style={styles.trackBtnText}>Track Service</Text>
-          </LinearGradient>
-        </TouchableOpacity>
+            <LinearGradient
+              colors={['#2563EB', '#1D4ED8']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.trackBtnGradient}
+            >
+              <Text style={styles.trackBtnText}>View My Bookings</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        ) : (
+          <>
+            <TouchableOpacity
+              style={styles.trackBtn}
+              onPress={() => router.push(`/booking/track/${params.bookingId}`)}
+              activeOpacity={0.85}
+            >
+              <LinearGradient
+                colors={['#2563EB', '#1D4ED8']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.trackBtnGradient}
+              >
+                <Text style={styles.trackBtnText}>Track Service</Text>
+              </LinearGradient>
+            </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.detailsBtn}
-          onPress={() => router.push(`/booking/track/${bookingId}`)}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.detailsBtnText}>View Details</Text>
-        </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.detailsBtn}
+              onPress={() => router.push(`/booking/track/${params.bookingId}`)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.detailsBtnText}>View Details</Text>
+            </TouchableOpacity>
+          </>
+        )}
 
         <TouchableOpacity
           style={styles.homeBtn}
@@ -126,40 +275,39 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'space-between',
   },
-
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.lg,
+  },
   topSection: {
-    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.xl,
-    paddingHorizontal: Spacing.xl,
+    gap: Spacing.lg,
   },
-
   successCircleOuter: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
+    width: 112,
+    height: 112,
+    borderRadius: 56,
     backgroundColor: Colors.successLight,
     alignItems: 'center',
     justifyContent: 'center',
     ...Shadows.lg,
   },
   successCircle: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
+    width: 88,
+    height: 88,
+    borderRadius: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   checkMark: {
-    fontSize: 48,
+    fontSize: 44,
     color: '#FFFFFF',
     fontWeight: '700',
   },
-
   confirmedTitle: {
     fontFamily: Typography.fontFamily.extraBold,
     fontSize: Typography.fontSize['3xl'],
@@ -186,13 +334,104 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     marginTop: Spacing.md,
   },
-
+  detailsCard: {
+    width: '100%',
+    backgroundColor: '#F8FAFC',
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: Spacing.base,
+    marginTop: Spacing.lg,
+    gap: 10,
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    gap: 5,
+    marginBottom: 4,
+  },
+  statusPillText: {
+    fontFamily: Typography.fontFamily.bold,
+    fontSize: 12,
+    color: Colors.primary,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  detailLabel: {
+    fontFamily: Typography.fontFamily.medium,
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  detailValue: {
+    flex: 1,
+    textAlign: 'right',
+    fontFamily: Typography.fontFamily.semiBold,
+    fontSize: 13,
+    color: Colors.textPrimary,
+  },
+  workerBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: BorderRadius.md,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    marginTop: 4,
+    gap: 12,
+  },
+  workerAvatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#DBEAFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  workerAvatarText: {
+    fontFamily: Typography.fontFamily.bold,
+    fontSize: 18,
+    color: Colors.primary,
+  },
+  workerRoleLabel: {
+    fontFamily: Typography.fontFamily.medium,
+    fontSize: 11,
+    color: Colors.textSecondary,
+  },
+  workerName: {
+    fontFamily: Typography.fontFamily.bold,
+    fontSize: 15,
+    color: Colors.textPrimary,
+  },
+  workerPhone: {
+    fontFamily: Typography.fontFamily.semiBold,
+    fontSize: 13,
+    color: Colors.primary,
+    marginTop: 1,
+  },
+  callBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#059669',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bottomSection: {
     width: '100%',
     paddingHorizontal: Spacing.xl,
+    paddingTop: Spacing.sm,
     gap: Spacing.md,
   },
-
   trackBtn: {
     borderRadius: BorderRadius.md,
     overflow: 'hidden',
@@ -209,7 +448,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     letterSpacing: Typography.letterSpacing.wide,
   },
-
   detailsBtn: {
     height: 52,
     borderRadius: BorderRadius.md,
@@ -224,7 +462,6 @@ const styles = StyleSheet.create({
     fontSize: Typography.fontSize.base,
     color: Colors.primary,
   },
-
   homeBtn: {
     height: 44,
     alignItems: 'center',

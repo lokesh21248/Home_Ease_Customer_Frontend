@@ -860,7 +860,11 @@ export default function SummaryScreen() {
             requestedDurationMinutes: item.requestedDurationMinutes || item.estimatedMinutes,
           });
         }
-        const slotText = cart.selectedSlot?.time || '09:00 AM - 10:00 AM';
+        const slotText = cart.selectedSlot?.time;
+        if (cart.bookingType === 'SCHEDULED' && !slotText) {
+          Alert.alert('Select a Time Slot', 'Please go back and select an available time slot.');
+          return;
+        }
         booking = await cartApi.checkout({
           bookingType: cart.bookingType,
           userLat: numericLat,
@@ -897,7 +901,11 @@ export default function SummaryScreen() {
           bookingType: 'INSTANT',
         });
       } else {
-        const slotText = cart.selectedSlot?.time || '09:00 AM - 10:00 AM';
+        const slotText = cart.selectedSlot?.time;
+        if (!slotText) {
+          Alert.alert('Select a Time Slot', 'Please go back and select an available time slot.');
+          return;
+        }
         booking = await bookingApi.createScheduledBooking({
           ...payload,
           bookingType: 'SCHEDULED',
@@ -910,17 +918,34 @@ export default function SummaryScreen() {
 
       // Ensure bookingId exists before clearing cart and moving to success screen
       if (booking?.bookingId) {
+        const confirmedAddress =
+          booking.customerAddress ||
+          booking.recipientAddress ||
+          (isForFriend
+            ? `${targetAddressLine}, ${targetCity} (${targetPincode})`
+            : `${targetAddressLine}, ${targetCity}`);
+        const confirmedType = String(booking.bookingType || cart.bookingType || 'INSTANT').toUpperCase();
+        const confirmedDate = cart.bookingType === 'SCHEDULED' ? scheduledDate : '';
+        const confirmedSlot = cart.bookingType === 'SCHEDULED' ? (cart.selectedSlot?.time || '') : '';
         clearCart();
         router.replace({
           pathname: '/booking/success',
           params: {
             bookingId: booking.bookingId,
-            scheduledAt: booking.scheduledAt,
+            bookingType: confirmedType,
+            bookingStatus: String(booking.status || 'CONFIRMED'),
+            scheduledAt: booking.scheduledAt || '',
+            scheduledDate: confirmedDate,
+            timeSlot: confirmedSlot,
             serviceName:
               booking.serviceName ||
               cart.selectedService?.name ||
               cart.category?.name ||
               'Home Service',
+            workerId: booking.workerId || '',
+            workerName: booking.workerName || '',
+            workerPhone: booking.workerPhone || '',
+            address: confirmedAddress,
           },
         });
       } else {
@@ -931,10 +956,28 @@ export default function SummaryScreen() {
         Alert.alert('Booking session unavailable', 'Your cart is saved. Please try again.');
         return;
       }
+      const errMsg = String(e?.message || '');
+      const isSlotUnavailableOrHoldExpired =
+        e?.status === 409 &&
+        e?.code !== 'PRICING_VERSION_MISMATCH' &&
+        !/pricing version mismatch|price has changed|stale pricing/i.test(errMsg);
+      if (isSlotUnavailableOrHoldExpired) {
+        idempotencyKeyRef.current = generateUUID();
+        Alert.alert(
+          'Slot No Longer Available',
+          errMsg || 'This time slot is no longer available. Please choose another date or time slot.',
+          [
+            {
+              text: 'Choose Another Slot',
+              onPress: () => router.back(),
+            },
+          ]
+        );
+        return;
+      }
       const isPricingMismatch =
-        e?.status === 409 ||
         e?.code === 'PRICING_VERSION_MISMATCH' ||
-        /pricing version mismatch|price has changed|stale pricing/i.test(e?.message || '');
+        /pricing version mismatch|price has changed|stale pricing/i.test(errMsg);
       if (isPricingMismatch) {
         try {
           const fallbackServiceId = (cart.selectedService?.serviceId || cart.category?.serviceId || '').trim();
