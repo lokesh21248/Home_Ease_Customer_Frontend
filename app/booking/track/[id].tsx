@@ -103,7 +103,10 @@ export default function TrackingScreen() {
   const pollingRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const requestSequence = useRef(0);
 
-  // 1. Foreground Customer Live Device GPS
+  const isScheduledBooking = booking?.bookingType === 'SCHEDULED';
+  const isInstantBooking = booking?.bookingType === 'INSTANT';
+
+  // 1. Foreground Customer Live Device GPS (STRICTLY INSTANT bookings only — never started for SCHEDULED)
   const {
     coords: customerGps,
     isLocating,
@@ -112,7 +115,7 @@ export default function TrackingScreen() {
     permissionDenied,
     error: gpsError,
     refreshGps,
-  } = useCustomerLocation(true);
+  } = useCustomerLocation(isInstantBooking);
 
   const bookingPollInFlightRef = useRef(false);
   const bookingPollFailuresRef = useRef(0);
@@ -381,9 +384,12 @@ export default function TrackingScreen() {
     [isMapExpanded],
   );
 
-  // 3. Live Partner Travel Tracking (ONLY active while partner is moving/travelling to customer)
-  // Automatically stops upon ARRIVED, IN_PROGRESS, COMPLETED, or CANCELLED
+  // 3. Live Partner Travel Tracking (ONLY active for INSTANT bookings while partner is travelling)
+  // Scheduled bookings NEVER initialize live tracking, GPS, WS tracking, ETA, or route requests.
   const trackingEnabled =
+    !isScheduledBooking &&
+    booking?.bookingType !== 'SCHEDULED' &&
+    Boolean(booking?.bookingType) &&
     !!booking?.workerId &&
     (booking.status === 'ACCEPTED' ||
       booking.status === 'CONFIRMED' ||
@@ -1364,6 +1370,147 @@ export default function TrackingScreen() {
               <Ionicons name="shield-checkmark" size={16} color="#10B981" />
               <Text style={styles.checkItemText}>30-day HomeEase service protection</Text>
             </View>
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // =========================================================================
+  // 4b. SCHEDULED BOOKING DETAILS: Strictly NO live tracking map, GPS, ETA,
+  //     moving marker, tracking polling, WS tracking, or Google Routes.
+  // =========================================================================
+  if (isScheduledBooking) {
+    const schedDateLabel = booking?.scheduledAt
+      ? new Date(booking.scheduledAt).toLocaleDateString('en-IN', {
+          weekday: 'short',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      : '';
+    const schedTimeLabel = booking?.scheduledAt
+      ? new Date(booking.scheduledAt).toLocaleTimeString('en-IN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '';
+
+    return (
+      <View style={[styles.container, { paddingTop: insets.top }]}>
+        <StatusBar style="dark" />
+        <View style={styles.header}>
+          <Pressable
+            style={styles.backBtn}
+            onPress={() => router.back()}
+            accessibilityLabel="Go back"
+            hitSlop={8}
+          >
+            <Ionicons name="arrow-back" size={22} color={Colors.textPrimary} />
+          </Pressable>
+          <View style={styles.headerCenter}>
+            <Text style={styles.headerTitle}>Scheduled Booking</Text>
+            <Text style={styles.headerSub} numberOfLines={1}>
+              {booking?.serviceName ? `${booking.serviceName} • ` : ''}
+              #{id?.substring(0, 8).toUpperCase()}
+            </Text>
+          </View>
+          <View style={{ width: 36 }} />
+        </View>
+
+        <ScrollView contentContainerStyle={styles.terminalStateScroll} showsVerticalScrollIndicator={false}>
+          <View style={styles.completedHeroWrap}>
+            <View style={[styles.completedHeroIcon, { backgroundColor: '#EFF6FF' }]}>
+              <Ionicons name="calendar" size={44} color={Colors.primary} />
+            </View>
+            <Text style={styles.completedHeroTitle}>Booking {booking.status}</Text>
+            <Text style={styles.completedHeroDesc}>
+              {schedDateLabel}
+              {schedTimeLabel ? ` at ${schedTimeLabel}` : ''}
+            </Text>
+          </View>
+
+          {booking?.workerName ? (
+            <View style={styles.completedPartnerCard}>
+              <View style={styles.workerAvatar}>
+                <Text style={styles.workerAvatarText}>
+                  {booking.workerName.charAt(0).toUpperCase()}
+                </Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.completedPartnerName}>{booking.workerName}</Text>
+                <Text style={styles.completedPartnerRole}>Assigned Partner</Text>
+                {booking.workerPhone ? (
+                  <Text style={[styles.ratingText, { color: Colors.primary, marginTop: 2 }]}>
+                    {booking.workerPhone}
+                  </Text>
+                ) : null}
+              </View>
+              {booking.workerPhone ? (
+                <Pressable
+                  style={[styles.actionCircle, styles.callBtn]}
+                  onPress={handleCall}
+                  accessibilityLabel="Call assigned partner"
+                >
+                  <Ionicons name="call" size={18} color="#FFFFFF" />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.terminalDetailsCard}>
+            <Text style={styles.terminalCardHeader}>Booking Details</Text>
+            <View style={styles.terminalDetailRow}>
+              <Text style={styles.terminalDetailLabel}>Service</Text>
+              <Text style={styles.terminalDetailValue}>{booking?.serviceName || 'HomeEase Service'}</Text>
+            </View>
+            <View style={styles.terminalDetailRow}>
+              <Text style={styles.terminalDetailLabel}>Booking ID</Text>
+              <Text style={styles.terminalDetailValue}>#{id?.substring(0, 8).toUpperCase()}</Text>
+            </View>
+            {schedDateLabel ? (
+              <View style={styles.terminalDetailRow}>
+                <Text style={styles.terminalDetailLabel}>Date</Text>
+                <Text style={styles.terminalDetailValue}>{schedDateLabel}</Text>
+              </View>
+            ) : null}
+            {schedTimeLabel ? (
+              <View style={styles.terminalDetailRow}>
+                <Text style={styles.terminalDetailLabel}>Time</Text>
+                <Text style={styles.terminalDetailValue}>{schedTimeLabel}</Text>
+              </View>
+            ) : null}
+            <View style={styles.terminalDetailRow}>
+              <Text style={styles.terminalDetailLabel}>Address</Text>
+              <Text style={styles.terminalDetailValue} numberOfLines={3}>
+                {customerAddress}
+              </Text>
+            </View>
+            <View style={styles.terminalDetailRow}>
+              <Text style={styles.terminalDetailLabel}>Total Amount</Text>
+              <Text style={styles.terminalDetailValue}>
+                ₹{booking?.totalAmount ?? 0}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.terminalActionsWrap}>
+            <Pressable
+              style={[styles.secondaryActionButton, { borderColor: '#FCA5A5' }]}
+              onPress={handleCancelBooking}
+              accessibilityRole="button"
+            >
+              <Ionicons name="close-circle-outline" size={18} color="#DC2626" />
+              <Text style={[styles.secondaryActionText, { color: '#DC2626' }]}>Cancel Booking</Text>
+            </Pressable>
+            <Pressable
+              style={styles.primaryActionButton}
+              onPress={() => router.replace('/(tabs)/bookings')}
+              accessibilityRole="button"
+            >
+              <Ionicons name="list" size={18} color="#FFFFFF" />
+              <Text style={styles.primaryActionText}>Back to My Bookings</Text>
+            </Pressable>
           </View>
         </ScrollView>
       </View>

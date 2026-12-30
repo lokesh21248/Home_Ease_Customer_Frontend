@@ -1127,28 +1127,20 @@ export const bookingApi = {
     return request(`/bookings/time-slots${query}`, {}, false);
   },
 
-  getAvailableDates: async (serviceId?: string, subServiceId?: string, days = 14): Promise<AvailableDate[]> => {
+  getAvailableDates: async (
+    serviceId?: string,
+    subServiceId?: string,
+    days = 14,
+    durationMinutes?: number
+  ): Promise<AvailableDate[]> => {
     const params = new URLSearchParams();
     if (serviceId) params.append('serviceId', serviceId);
     if (subServiceId) params.append('subServiceId', subServiceId);
     params.append('days', String(days));
-    try {
-      return await request(`/bookings/available-dates?${params.toString()}`, { silent: true } as any, false);
-    } catch {
-      // Fallback: Generate upcoming `days` calendar dates dynamically
-      return Array.from({ length: days }, (_, i) => {
-        const d = new Date();
-        d.setDate(d.getDate() + i);
-        return {
-          date: d.toISOString().split('T')[0],
-          dayName: i === 0 ? 'Today' : d.toLocaleDateString('en-US', { weekday: 'short' }),
-          monthName: d.toLocaleDateString('en-US', { month: 'short' }),
-          dayOfMonth: d.getDate(),
-          available: true,
-          availableSlotsCount: 9,
-        };
-      });
+    if (durationMinutes && durationMinutes > 0) {
+      params.append('durationMinutes', String(durationMinutes));
     }
+    return await request(`/bookings/available-dates?${params.toString()}`, { silent: true } as any, false);
   },
 
   getAvailableSlots: async (
@@ -1326,21 +1318,24 @@ export const bookingApi = {
     serviceId: string,
     date: string,
     slotTime: string,
-    pincode: string,
+    pincode?: string,
     userId?: string,
-    durationMinutes?: number
+    durationMinutes?: number,
+    subServiceId?: string
   ): Promise<HoldResponse> => {
     const cleanPin = (pincode || '').replace(/\D/g, '');
+    const body: Record<string, unknown> = {
+      serviceId,
+      date,
+      slotTime,
+      ...(cleanPin.length === 6 ? { pincode: cleanPin } : {}),
+      ...(userId ? { userId } : {}),
+      ...(subServiceId ? { subServiceId } : {}),
+      ...(durationMinutes && durationMinutes > 0 ? { durationMinutes } : {}),
+    };
     return await request('/slot-holds', {
       method: 'POST',
-      body: JSON.stringify({
-        serviceId,
-        date,
-        slotTime,
-        pincode: cleanPin,
-        userId,
-        durationMinutes: durationMinutes && durationMinutes > 0 ? durationMinutes : undefined,
-      }),
+      body: JSON.stringify(body),
     }, false);
   },
 
