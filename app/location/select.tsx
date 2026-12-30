@@ -48,7 +48,7 @@ import {
   resolveLocationCoordinates,
   UserLocationData,
   PRESET_LOCALITIES,
-  getCentroidForPincode,
+  geocodePincodeCoordinates,
   isLocationServicesEnabled,
   checkLocationPermission,
   getCurrentLocation,
@@ -182,12 +182,27 @@ function ManualLocationScreen() {
     }
 
     const matchedPreset = PRESET_LOCALITIES.find((p) => p.pincode === pincode);
-    const centroid = getCentroidForPincode(pincode);
-    const lat = matchedPreset ? matchedPreset.latitude : centroid.latitude;
-    const lng = matchedPreset ? matchedPreset.longitude : centroid.longitude;
     const area = pinResult.areaName || matchedPreset?.name || `PIN ${pincode}`;
     const city = pinResult.city || 'Hyderabad';
     const state = pinResult.state || 'Telangana';
+
+    setVerifyingServiceability(true);
+    const resolvedCoords = matchedPreset
+      ? { latitude: matchedPreset.latitude, longitude: matchedPreset.longitude }
+      : await geocodePincodeCoordinates(pincode, pinResult.areaName, pinResult.city);
+    setVerifyingServiceability(false);
+
+    if (!resolvedCoords) {
+      Alert.alert(
+        'Pin your exact doorstep',
+        `PIN code ${pincode} is serviceable! Please place the pin on your street or building so your partner reaches the right doorstep.`,
+        [{ text: 'Choose on map', onPress: () => router.setParams({ mode: 'map' }) }]
+      );
+      return;
+    }
+
+    const lat = resolvedCoords.latitude;
+    const lng = resolvedCoords.longitude;
 
     const locationData: UserLocationData = {
       coordinates: { latitude: lat, longitude: lng },
@@ -443,9 +458,19 @@ function ManualLocationScreen() {
     let targetLat = addr.lat;
     let targetLng = addr.lng;
     if (!targetLat || !targetLng) {
-      const centroid = getCentroidForPincode(cleanPin);
-      targetLat = centroid.latitude;
-      targetLng = centroid.longitude;
+      setVerifyingServiceability(true);
+      const geocoded = await geocodePincodeCoordinates(cleanPin, addr.addressLine, addr.city);
+      setVerifyingServiceability(false);
+      if (!geocoded) {
+        Alert.alert(
+          'Confirm address on map',
+          'This saved address does not have map coordinates yet. Please place the pin at your doorstep on the map.',
+          [{ text: 'Choose on map', onPress: () => router.setParams({ mode: 'map' }) }]
+        );
+        return;
+      }
+      targetLat = geocoded.latitude;
+      targetLng = geocoded.longitude;
     }
 
     const updatedAddr: Address = {

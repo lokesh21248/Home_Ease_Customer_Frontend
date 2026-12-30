@@ -374,6 +374,7 @@ export interface BookingValidationRequest {
 
 export interface BookingValidationResponse {
   valid: boolean;
+  reasonCode?: string | null;
   message?: string | null;
   pricingVersion?: number;
   priceChanged?: boolean;
