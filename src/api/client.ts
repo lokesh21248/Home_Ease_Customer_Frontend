@@ -1809,7 +1809,15 @@ export const trackingApi = {
       process.env.EXPO_PUBLIC_TRACKING_RELIABILITY_ENABLED === 'true' ? 4500 : undefined,
     );
     if (!res.ok) {
-      throw new ApiError(res.status, `Unable to load tracking location (HTTP ${res.status})`);
+      const apiErr = new ApiError(res.status, `Unable to load tracking location (HTTP ${res.status})`);
+      const raHeader = res.headers?.get?.('retry-after');
+      if (raHeader) {
+        const raSec = Number(raHeader);
+        if (Number.isFinite(raSec) && raSec > 0) {
+          apiErr.retryAfterSeconds = raSec;
+        }
+      }
+      throw apiErr;
     }
     const data = await res.json();
     const dateHdr = res.headers?.get?.('date');
@@ -1830,7 +1838,7 @@ export const trackingApi = {
     customerLng: number,
     signal?: AbortSignal,
   ): Promise<TrackingDistanceResponse> => {
-    const headers = await getAuthHeaders();
+    const headers = await getAuthHeaders(true, bookingId);
     const params = new URLSearchParams({
       bookingId,
       customerLat: String(customerLat),

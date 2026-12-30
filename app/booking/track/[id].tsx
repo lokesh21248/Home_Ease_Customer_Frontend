@@ -27,6 +27,7 @@ import {
   ScrollView,
   ActivityIndicator,
   Image,
+  AppState,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -113,15 +114,25 @@ export default function TrackingScreen() {
     refreshGps,
   } = useCustomerLocation(true);
 
+  const bookingPollInFlightRef = useRef(false);
+  const bookingPollFailuresRef = useRef(0);
+  const bookingPollNextAllowedRef = useRef(0);
+  const appStateRef = useRef(AppState.currentState || 'active');
+
   // 2. Fetch Booking Data
-  const fetchBooking = useCallback(async () => {
+  const fetchBooking = useCallback(async (force = false) => {
     if (!id) {
       setBookingError('A booking ID is required to view tracking.');
       return;
     }
+    if (bookingPollInFlightRef.current) return;
+    if (!force && Date.now() < bookingPollNextAllowedRef.current) return;
+    bookingPollInFlightRef.current = true;
     const sequence = ++requestSequence.current;
     try {
       const data = await bookingApi.getBookingById(id);
+      bookingPollFailuresRef.current = 0;
+      bookingPollNextAllowedRef.current = 0;
       if (sequence === requestSequence.current && data.bookingId === id) {
         setBooking(data);
         setBookingError(null);
@@ -130,9 +141,18 @@ export default function TrackingScreen() {
         setBookingError('The requested booking could not be verified.');
       }
     } catch (e: any) {
+      bookingPollFailuresRef.current += 1;
+      const statusCode = Number(e?.status || 0);
+      const waitMs =
+        statusCode === 401 || statusCode === 403
+          ? 60_000
+          : Math.min(30_000, 4_000 * 2 ** Math.min(bookingPollFailuresRef.current - 1, 3));
+      bookingPollNextAllowedRef.current = Date.now() + waitMs;
       if (sequence === requestSequence.current) {
         setBookingError(e?.message || 'Unable to load booking details.');
       }
+    } finally {
+      bookingPollInFlightRef.current = false;
     }
   }, [id]);
 
@@ -163,22 +183,48 @@ export default function TrackingScreen() {
     };
   }, [id, pinScope, fetchServicePin]);
 
-  // Polling with fast cadence on SEARCHING / ARRIVED / ACCEPTED
+  // Polling with fast cadence on SEARCHING / ARRIVED / ACCEPTED; pauses in background & stops when terminal
   useEffect(() => {
-    fetchBooking();
-    if (booking?.status === 'COMPLETED' || booking?.status === 'CANCELLED') return;
+    void fetchBooking(true);
+    if (
+      booking?.status === 'COMPLETED' ||
+      booking?.status === 'CANCELLED' ||
+      booking?.status === 'WORKER_NOT_FOUND'
+    ) {
+      return;
+    }
     const pollInterval =
       booking?.status === 'SEARCHING'
         ? 3500
         : booking?.status === 'ACCEPTED' || booking?.status === 'ON_THE_WAY'
-        ? 4000
-        : 8000;
-    pollingRef.current = setInterval(fetchBooking, pollInterval);
+        ? 5000
+        : 10000;
+    pollingRef.current = setInterval(() => {
+      if (appStateRef.current === 'active') {
+        void fetchBooking();
+      }
+    }, pollInterval);
     return () => {
       requestSequence.current += 1;
       if (pollingRef.current) clearInterval(pollingRef.current);
     };
   }, [fetchBooking, booking?.status]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      appStateRef.current = next;
+      if (next === 'active') {
+        bookingPollNextAllowedRef.current = 0;
+        void fetchBooking(true);
+      }
+    });
+    return () => {
+      sub.remove();
+      if (id) {
+        TrackingLifecycleManager.getInstance().clearSession(id);
+      }
+    };
+  }, [fetchBooking, id]);
 
   // Mirror current booking status in a ref so delayed socket events never trigger duplicate PIN calls.
   const bookingStatusRef = useRef<string | undefined>(booking?.status);

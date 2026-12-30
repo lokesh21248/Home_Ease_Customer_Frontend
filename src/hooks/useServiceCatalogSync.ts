@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Client } from '@stomp/stompjs';
+import { AppState } from 'react-native';
+import { Client, ReconnectionTimeMode } from '@stomp/stompjs';
 import { BASE_URL, TRACKING_WS_URL, getAuthHeaders } from '../api/client';
 import { useCart } from '../context/CartContext';
 import { queryClient } from '../query/queryClient';
@@ -32,6 +33,7 @@ export function resolveCatalogWsUrl(): string {
  * Subscribes to backend service catalog / pricing outbox broadcasts (/topic/services/updates)
  * over the configured STOMP WebSocket endpoint (/ws), refreshes React Query caches, and
  * propagates live price, GST, duration, and pricingVersion updates into CartContext and checkout.
+ * Pauses in background and reconciles catalog queries on app resume.
  */
 export function useServiceCatalogSync() {
   const { syncCatalogServiceUpdate } = useCart();
@@ -45,6 +47,8 @@ export function useServiceCatalogSync() {
       client = new Client({
         brokerURL,
         reconnectDelay: 5000,
+        reconnectTimeMode: ReconnectionTimeMode.EXPONENTIAL,
+        maxReconnectDelay: 30000,
         heartbeatIncoming: 15000,
         heartbeatOutgoing: 15000,
         forceBinaryWSFrames: true,
@@ -83,14 +87,36 @@ export function useServiceCatalogSync() {
         onStompError: () => {},
         onWebSocketError: () => {},
       });
-      client.activate();
+      if (!AppState?.currentState || AppState.currentState === 'active') {
+        client.activate();
+      }
     } catch {
       // Non-fatal in environments without native WebSocket (e.g. Node test runner)
     }
 
+    const appStateSub = AppState?.addEventListener?.('change', (nextState) => {
+      if (!client) return;
+      if (nextState === 'active') {
+        if (!client.active) {
+          try {
+            client.activate();
+          } catch {}
+        }
+        queryClient.invalidateQueries({ queryKey: ['services'] });
+        queryClient.invalidateQueries({ queryKey: ['explore-services'] });
+      } else {
+        try {
+          void client.deactivate();
+        } catch {}
+      }
+    });
+
     return () => {
       try {
-        client?.deactivate();
+        appStateSub?.remove?.();
+      } catch {}
+      try {
+        void client?.deactivate();
       } catch {}
     };
   }, []);
