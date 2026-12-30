@@ -443,6 +443,62 @@ export function getCentroidForPincode(pincode: string): { latitude: number; long
 }
 
 /**
+ * Dynamically geocodes a 6-digit Indian PIN code (with optional area/city hint) into real map coordinates
+ * via Google/Backend geo search + place-detail or native geocoder. Returns null when unresolved so
+ * callers never pair an unknown PIN code with an unrelated default neighbourhood (e.g. Madhapur 500081).
+ */
+export async function geocodePincodeCoordinates(
+  pincode: string,
+  areaHint?: string | null,
+  cityHint?: string | null
+): Promise<UserCoordinates | null> {
+  const clean = (pincode || '').replace(/\D/g, '');
+  if (clean.length !== 6) return null;
+
+  const matchedPreset = PRESET_LOCALITIES.find((p) => p.pincode === clean);
+  if (matchedPreset && isValidCoordinate(matchedPreset.latitude, matchedPreset.longitude)) {
+    return { latitude: matchedPreset.latitude, longitude: matchedPreset.longitude };
+  }
+
+  const queries = [
+    [areaHint, cityHint, clean, 'India'].filter((s) => s && String(s).trim()).join(', '),
+    `${clean}, India`,
+  ];
+
+  for (const q of queries) {
+    try {
+      const candidates = await searchLocations(q);
+      for (const candidate of candidates) {
+        const resolved = await resolveLocationCoordinates(candidate);
+        if (
+          resolved &&
+          isValidCoordinate(resolved.coordinates.latitude, resolved.coordinates.longitude)
+        ) {
+          return resolved.coordinates;
+        }
+      }
+    } catch {
+      // Try next geocoder source
+    }
+  }
+
+  try {
+    const servicesOn = await isLocationServicesEnabled();
+    if (servicesOn) {
+      const nativeHits = await Location.geocodeAsync(`${clean}, India`);
+      const first = nativeHits?.[0];
+      if (first && isValidCoordinate(first.latitude, first.longitude)) {
+        return { latitude: first.latitude, longitude: first.longitude };
+      }
+    }
+  } catch {
+    // Unresolved
+  }
+
+  return null;
+}
+
+/**
  * True when the point is one of the app's built-in area points (preset localities and PIN-code centroids,
  * including the default). Those only help browsing: they are never a customer's doorstep, so a booking must
  * not use them as its service address.

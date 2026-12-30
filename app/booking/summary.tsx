@@ -780,12 +780,34 @@ export default function SummaryScreen() {
             return;
           }
           if (!validation.valid) {
-            Alert.alert(
-              validation.slotAvailable === false
+            const titleByReason: Record<string, string> = {
+              WORKER_ALREADY_BUSY: 'Partners Busy',
+              WORKER_OFFLINE: 'Partners Offline',
+              WORKER_NOT_APPROVED: 'Verification Pending',
+              SERVICE_APPROVAL_REQUIRED: 'No Approved Partners',
+              WORKER_ON_LEAVE: 'Partners On Leave',
+              OUTSIDE_WORKING_HOURS: 'Outside Working Hours',
+              WORKER_HEARTBEAT_EXPIRED: 'Partners Unreachable',
+              LOCATION_MISSING: 'Partner Location Unavailable',
+              LOCATION_STALE: 'Partner Location Unavailable',
+              SERVICE_NOT_SUPPORTED: 'Service Not Available Nearby',
+              GENDER_PREFERENCE_MISMATCH: 'No Matching Partners',
+              PINCODE_NOT_SERVICED: 'Area Not Covered Yet',
+              PINCODE_UNSERVICEABLE: 'Area Not Serviceable',
+              OUTSIDE_ALLOWED_DISTANCE: 'Outside Dispatch Radius',
+              NO_WORKER_IN_PINCODE: 'No Partners Available',
+              NO_ELIGIBLE_WORKERS_FOR_SLOT: 'No Partners Available',
+              SLOT_UNAVAILABLE: 'Slot Unavailable',
+            };
+            const alertTitle =
+              (validation.reasonCode && titleByReason[validation.reasonCode]) ||
+              (validation.slotAvailable === false
                 ? 'Slot Unavailable'
                 : validation.workerAvailable === false
-                  ? 'Partners Busy'
-                  : 'Booking Validation Notice',
+                  ? 'No Partners Available'
+                  : 'Booking Validation Notice');
+            Alert.alert(
+              alertTitle,
               validation.message || 'Please review your selected duration or time slot before confirming.'
             );
             return;
