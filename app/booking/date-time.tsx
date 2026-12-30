@@ -37,6 +37,9 @@ import { Zap, Calendar, MapPin, Clock, Star, Users, CheckCircle, AlertCircle } f
 
 const { width } = Dimensions.get('window');
 
+const DATES_CACHE_TTL_MS = 30_000;
+const SLOTS_CACHE_TTL_MS = 20_000;
+
 export const getIstDateStr = (): string => {
   const d = new Date();
   const istOffset = 5.5 * 60 * 60 * 1000;
@@ -125,6 +128,10 @@ export default function DateTimeScreen() {
   const proceedingToSummaryRef = React.useRef(false);
   const activeHoldRef = React.useRef(cart.activeHold);
   activeHoldRef.current = cart.activeHold;
+  const datesCacheRef = React.useRef<Map<string, { ts: number; data: AvailableDate[] }>>(new Map());
+  const slotsCacheRef = React.useRef<Map<string, { ts: number; data: AvailableSlot[] }>>(new Map());
+  const datesReqIdRef = React.useRef(0);
+  const slotsReqIdRef = React.useRef(0);
 
   const firstItem = cart.items[0];
   const serviceId =
@@ -151,8 +158,11 @@ export default function DateTimeScreen() {
   const userLat = cart.selectedAddress?.lat ?? userLoc.location?.latitude;
   const userLng = cart.selectedAddress?.lng ?? userLoc.location?.longitude;
 
-  // 1. Fetch Nearby Workers for Instant Booking (only when real coordinates are available)
+  // 1. Fetch Nearby Workers for Instant Booking only when Instant mode is active and real coordinates exist
   useEffect(() => {
+    if (mode !== 'INSTANT') {
+      return;
+    }
     if (typeof userLat !== 'number' || typeof userLng !== 'number' || !Number.isFinite(userLat) || !Number.isFinite(userLng)) {
       setNearbyWorkers([]);
       setNearbyLoading(false);
@@ -187,12 +197,27 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [userLat, userLng, serviceId, subServiceId]);
+  }, [mode, userLat, userLng, serviceId, subServiceId]);
 
-  // 2. Fetch Available Dates for Scheduled Booking (real backend availability only — no fake fallback, no auto-selection)
+  // 2. Lazy-fetch Available Dates only when Scheduled mode is active (cached briefly, no fake fallback, no auto-selection)
   useEffect(() => {
+    if (mode !== 'SCHEDULED') {
+      return;
+    }
     let mounted = true;
+    const reqId = ++datesReqIdRef.current;
     const fetchDates = async () => {
+      const cacheKey = `${serviceId || ''}|${subServiceId || ''}|${advanceBookingDays}|${estMins}`;
+      const cached = datesCacheRef.current.get(cacheKey);
+      if (datesRetryTick === 0 && cached && Date.now() - cached.ts < DATES_CACHE_TTL_MS) {
+        if (mounted && reqId === datesReqIdRef.current) {
+          setAvailableDates(cached.data);
+          setDatesError('');
+          setDatesLoading(false);
+        }
+        return;
+      }
+
       setDatesLoading(true);
       setDatesError('');
       try {
@@ -202,11 +227,13 @@ export default function DateTimeScreen() {
           advanceBookingDays,
           estMins
         );
-        if (mounted) {
-          setAvailableDates(Array.isArray(dates) ? dates : []);
+        if (mounted && reqId === datesReqIdRef.current) {
+          const safeDates = Array.isArray(dates) ? dates : [];
+          datesCacheRef.current.set(cacheKey, { ts: Date.now(), data: safeDates });
+          setAvailableDates(safeDates);
         }
       } catch (err: any) {
-        if (mounted) {
+        if (mounted && reqId === datesReqIdRef.current) {
           setAvailableDates([]);
           setSelectedDateStr('');
           setAvailableSlots([]);
@@ -216,7 +243,7 @@ export default function DateTimeScreen() {
           );
         }
       } finally {
-        if (mounted) setDatesLoading(false);
+        if (mounted && reqId === datesReqIdRef.current) setDatesLoading(false);
       }
     };
 
@@ -224,7 +251,7 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [serviceId, subServiceId, advanceBookingDays, estMins, datesRetryTick]);
+  }, [mode, serviceId, subServiceId, advanceBookingDays, estMins, datesRetryTick]);
 
   // Release temporary hold if user leaves Date & Time screen without proceeding to summary
   useEffect(() => {
@@ -310,6 +337,8 @@ export default function DateTimeScreen() {
     } catch (err: any) {
       setSelectedSlotTime(null);
       setActiveHold(null);
+      const slotCacheKey = `${serviceId || ''}|${subServiceId || ''}|${selectedDateStr}|${estMins}`;
+      slotsCacheRef.current.delete(slotCacheKey);
       const msg =
         err?.status === 409
           ? err?.message || 'This slot was just reserved by another customer. Please choose another slot.'
@@ -321,11 +350,23 @@ export default function DateTimeScreen() {
     }
   };
 
-  // 3. Fetch Dynamic Available Slots for the manually selected date (NO pincode filter, NO auto-select/auto-hold)
+  // 3. Fetch Dynamic Available Slots for the manually selected date (cached briefly, race-guarded, NO pincode filter, NO auto-select/auto-hold)
   useEffect(() => {
-    if (!selectedDateStr) return;
+    if (mode !== 'SCHEDULED' || !selectedDateStr) return;
     let mounted = true;
+    const reqId = ++slotsReqIdRef.current;
     const fetchSlots = async () => {
+      const slotCacheKey = `${serviceId || ''}|${subServiceId || ''}|${selectedDateStr}|${estMins}`;
+      const cached = slotsCacheRef.current.get(slotCacheKey);
+      if (slotsRetryTick === 0 && cached && Date.now() - cached.ts < SLOTS_CACHE_TTL_MS) {
+        if (mounted && reqId === slotsReqIdRef.current) {
+          setAvailableSlots(cached.data);
+          setSlotsError('');
+          setSlotsLoading(false);
+        }
+        return;
+      }
+
       setSlotsLoading(true);
       setSlotsError('');
       try {
@@ -336,21 +377,22 @@ export default function DateTimeScreen() {
           undefined,
           estMins
         );
-        if (mounted) {
+        if (mounted && reqId === slotsReqIdRef.current) {
           const mapped: AvailableSlot[] = (Array.isArray(slots) ? slots : []).map((s) => ({
             ...s,
             available: s.available && isSlotValidForDate(s.time, selectedDateStr, minNoticeMinutes),
           }));
+          slotsCacheRef.current.set(slotCacheKey, { ts: Date.now(), data: mapped });
           setAvailableSlots(mapped);
         }
       } catch (err: any) {
-        if (mounted) {
+        if (mounted && reqId === slotsReqIdRef.current) {
           setSlotsError(err?.message || 'Could not load time slots for this date. Please retry.');
           setAvailableSlots([]);
           setSelectedSlotTime(null);
         }
       } finally {
-        if (mounted) setSlotsLoading(false);
+        if (mounted && reqId === slotsReqIdRef.current) setSlotsLoading(false);
       }
     };
 
@@ -358,7 +400,7 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [selectedDateStr, serviceId, subServiceId, estMins, minNoticeMinutes, slotsRetryTick]);
+  }, [mode, selectedDateStr, serviceId, subServiceId, estMins, minNoticeMinutes, slotsRetryTick]);
 
   const handleContinue = () => {
     if (mode === 'INSTANT') {
