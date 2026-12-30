@@ -15,3 +15,17 @@ export const CUSTOMER_AUTH_ENABLED = process.env.EXPO_PUBLIC_CUSTOMER_AUTH_ENABL
  */
 export const SCOOTER_3D_TRACKING_ENABLED =
   process.env.EXPO_PUBLIC_3D_SCOOTER_TRACKING_ENABLED !== 'false';
+
+export type TrackingTransportMode = 'polling' | 'websocket' | 'hybrid';
+
+export function resolveTrackingTransport(raw?: string): TrackingTransportMode {
+  const normalized = (raw ?? '').trim().toLowerCase();
+  if (normalized === 'polling' || normalized === 'websocket' || normalized === 'hybrid') {
+    return normalized;
+  }
+  return 'hybrid';
+}
+
+export const TRACKING_TRANSPORT: TrackingTransportMode = resolveTrackingTransport(
+  process.env.EXPO_PUBLIC_TRACKING_TRANSPORT
+);

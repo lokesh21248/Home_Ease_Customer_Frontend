@@ -8,7 +8,19 @@
  * Individual useQuery calls may override these defaults via their own options.
  */
 
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, focusManager } from '@tanstack/react-query';
+import { AppState, Platform } from 'react-native';
+
+if (Platform?.OS && Platform.OS !== 'web' && typeof AppState?.addEventListener === 'function') {
+  focusManager.setEventListener((handleFocus) => {
+    const subscription = AppState.addEventListener('change', (status) => {
+      handleFocus(status === 'active');
+    });
+    return () => {
+      subscription.remove();
+    };
+  });
+}
 
 export const queryClient = new QueryClient({
   defaultOptions: {

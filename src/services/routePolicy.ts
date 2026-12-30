@@ -138,6 +138,8 @@ export function gpsRouteNotice(input: {
 const FATAL_CODES = new Set([
   'JWT_REQUIRED',
   'NOT_BOOKING_PARTICIPANT',
+  'HTTP_401',
+  'HTTP_403',
   'BOOKING_NOT_FOUND',
   'TRACKING_NOT_ACTIVE',
   'WORKER_NOT_ASSIGNED',
