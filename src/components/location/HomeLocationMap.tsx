@@ -87,7 +87,7 @@ export default function HomeLocationMap() {
       try {
         const address = await reverseGeocodeLocation(coords, { precise: true });
         if (version.current !== id) return;
-        if (!/^[1-9]\d{5}$/.test(address.pincode || '')) {
+        if (!/^\d{6}$/.test(address.pincode || '')) {
           setError('No PIN code found. Move the pin or enter the PIN manually.');
           return;
         }

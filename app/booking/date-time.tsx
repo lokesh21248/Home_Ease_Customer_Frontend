@@ -17,7 +17,7 @@ import {
   ActivityIndicator,
   Animated,
 } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -157,6 +157,50 @@ export default function DateTimeScreen() {
 
   const userLat = cart.selectedAddress?.lat ?? userLoc.location?.latitude;
   const userLng = cart.selectedAddress?.lng ?? userLoc.location?.longitude;
+  const activePincode = (cart.selectedAddress?.pincode || userLoc.address?.pincode || '')
+    .replace(/\D/g, '')
+    .slice(0, 6);
+  const hasValidPincode = activePincode.length === 6;
+  const prevPincodeRef = React.useRef(activePincode);
+
+  // Reset proceeding flag when returning to this screen so a subsequent back-out releases any active hold
+  useFocusEffect(
+    React.useCallback(() => {
+      proceedingToSummaryRef.current = false;
+    }, [])
+  );
+
+  // Release any active hold and clear cached availability when the customer's verified PIN code changes
+  useEffect(() => {
+    if (prevPincodeRef.current === activePincode) return;
+    prevPincodeRef.current = activePincode;
+    if (activeHoldRef.current?.holdId && activeHoldRef.current?.lockToken) {
+      bookingApi
+        .releaseHold(activeHoldRef.current.holdId, activeHoldRef.current.lockToken)
+        .catch(() => {});
+      setActiveHold(null);
+    }
+    datesCacheRef.current.clear();
+    slotsCacheRef.current.clear();
+    setSelectedDateStr('');
+    setSelectedSlotTime(null);
+    setAvailableDates([]);
+    setAvailableSlots([]);
+    setHoldError('');
+  }, [activePincode, setActiveHold]);
+
+  const handleModeChange = (nextMode: 'INSTANT' | 'SCHEDULED') => {
+    if (nextMode === mode) return;
+    if (nextMode === 'INSTANT' && activeHoldRef.current?.holdId && activeHoldRef.current?.lockToken) {
+      bookingApi
+        .releaseHold(activeHoldRef.current.holdId, activeHoldRef.current.lockToken)
+        .catch(() => {});
+      setActiveHold(null);
+      setSelectedSlotTime(null);
+    }
+    setHoldError('');
+    setMode(nextMode);
+  };
 
   // 1. Fetch Nearby Workers for Instant Booking only when Instant mode is active and real coordinates exist
   useEffect(() => {
@@ -199,15 +243,24 @@ export default function DateTimeScreen() {
     };
   }, [mode, userLat, userLng, serviceId, subServiceId]);
 
-  // 2. Lazy-fetch Available Dates only when Scheduled mode is active (cached briefly, no fake fallback, no auto-selection)
+  // 2. Lazy-fetch Available Dates only when Scheduled mode is active and customer has a verified 6-digit PIN code
   useEffect(() => {
     if (mode !== 'SCHEDULED') {
+      return;
+    }
+    if (!hasValidPincode) {
+      setAvailableDates([]);
+      setSelectedDateStr('');
+      setAvailableSlots([]);
+      setSelectedSlotTime(null);
+      setDatesLoading(false);
+      setDatesError('Select a delivery address with a valid 6-digit PIN code to view available dates.');
       return;
     }
     let mounted = true;
     const reqId = ++datesReqIdRef.current;
     const fetchDates = async () => {
-      const cacheKey = `${serviceId || ''}|${subServiceId || ''}|${advanceBookingDays}|${estMins}`;
+      const cacheKey = `${serviceId || ''}|${subServiceId || ''}|${activePincode}|${advanceBookingDays}|${estMins}`;
       const cached = datesCacheRef.current.get(cacheKey);
       if (datesRetryTick === 0 && cached && Date.now() - cached.ts < DATES_CACHE_TTL_MS) {
         if (mounted && reqId === datesReqIdRef.current) {
@@ -225,7 +278,8 @@ export default function DateTimeScreen() {
           serviceId,
           subServiceId,
           advanceBookingDays,
-          estMins
+          estMins,
+          activePincode
         );
         if (mounted && reqId === datesReqIdRef.current) {
           const safeDates = Array.isArray(dates) ? dates : [];
@@ -251,7 +305,7 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [mode, serviceId, subServiceId, advanceBookingDays, estMins, datesRetryTick]);
+  }, [mode, serviceId, subServiceId, activePincode, hasValidPincode, advanceBookingDays, estMins, datesRetryTick]);
 
   // Release temporary hold if user leaves Date & Time screen without proceeding to summary
   useEffect(() => {
@@ -307,6 +361,10 @@ export default function DateTimeScreen() {
   const handleSelectSlot = async (slot: AvailableSlot) => {
     if (!slot.available || isHoldingSlot) return;
     if (!serviceId || !selectedDateStr) return;
+    if (!hasValidPincode) {
+      setHoldError('Select a delivery address with a valid 6-digit PIN code before holding a slot.');
+      return;
+    }
 
     setHoldError('');
     setIsHoldingSlot(true);
@@ -318,12 +376,12 @@ export default function DateTimeScreen() {
         setActiveHold(null);
       }
 
-      // Worker-slot reservation does NOT depend on customer pincode
+      // Pass verified 6-digit customer PIN code so hold is strictly scoped to eligible partners in that PIN
       const hold = await bookingApi.holdSlot(
         serviceId,
         selectedDateStr,
         slot.time,
-        undefined,
+        activePincode,
         undefined,
         estMins,
         subServiceId
@@ -337,7 +395,7 @@ export default function DateTimeScreen() {
     } catch (err: any) {
       setSelectedSlotTime(null);
       setActiveHold(null);
-      const slotCacheKey = `${serviceId || ''}|${subServiceId || ''}|${selectedDateStr}|${estMins}`;
+      const slotCacheKey = `${serviceId || ''}|${subServiceId || ''}|${activePincode}|${selectedDateStr}|${estMins}`;
       slotsCacheRef.current.delete(slotCacheKey);
       const msg =
         err?.status === 409
@@ -350,13 +408,20 @@ export default function DateTimeScreen() {
     }
   };
 
-  // 3. Fetch Dynamic Available Slots for the manually selected date (cached briefly, race-guarded, NO pincode filter, NO auto-select/auto-hold)
+  // 3. Fetch Dynamic Available Slots for the manually selected date and verified PIN code
   useEffect(() => {
     if (mode !== 'SCHEDULED' || !selectedDateStr) return;
+    if (!hasValidPincode) {
+      setAvailableSlots([]);
+      setSelectedSlotTime(null);
+      setSlotsLoading(false);
+      setSlotsError('Select a delivery address with a valid 6-digit PIN code to view time slots.');
+      return;
+    }
     let mounted = true;
     const reqId = ++slotsReqIdRef.current;
     const fetchSlots = async () => {
-      const slotCacheKey = `${serviceId || ''}|${subServiceId || ''}|${selectedDateStr}|${estMins}`;
+      const slotCacheKey = `${serviceId || ''}|${subServiceId || ''}|${activePincode}|${selectedDateStr}|${estMins}`;
       const cached = slotsCacheRef.current.get(slotCacheKey);
       if (slotsRetryTick === 0 && cached && Date.now() - cached.ts < SLOTS_CACHE_TTL_MS) {
         if (mounted && reqId === slotsReqIdRef.current) {
@@ -374,7 +439,7 @@ export default function DateTimeScreen() {
           selectedDateStr,
           serviceId,
           subServiceId,
-          undefined,
+          activePincode,
           estMins
         );
         if (mounted && reqId === slotsReqIdRef.current) {
@@ -400,7 +465,7 @@ export default function DateTimeScreen() {
     return () => {
       mounted = false;
     };
-  }, [mode, selectedDateStr, serviceId, subServiceId, estMins, minNoticeMinutes, slotsRetryTick]);
+  }, [mode, selectedDateStr, serviceId, subServiceId, activePincode, hasValidPincode, estMins, minNoticeMinutes, slotsRetryTick]);
 
   const handleContinue = () => {
     if (mode === 'INSTANT') {
@@ -476,7 +541,7 @@ export default function DateTimeScreen() {
                 mode === 'INSTANT' && styles.modeCardActive,
                 mode === 'INSTANT' && { borderColor: '#10B981' },
               ]}
-              onPress={() => setMode('INSTANT')}
+              onPress={() => handleModeChange('INSTANT')}
             >
               <View style={styles.modeCardHeader}>
                 <View
@@ -512,7 +577,7 @@ export default function DateTimeScreen() {
                 mode === 'SCHEDULED' && styles.modeCardActive,
                 mode === 'SCHEDULED' && { borderColor: Colors.primary },
               ]}
-              onPress={() => setMode('SCHEDULED')}
+              onPress={() => handleModeChange('SCHEDULED')}
             >
               <View style={styles.modeCardHeader}>
                 <View

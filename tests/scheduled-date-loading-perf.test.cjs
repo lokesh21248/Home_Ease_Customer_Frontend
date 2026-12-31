@@ -17,5 +17,6 @@ test('date-time screen lazy-loads dates and slots only in SCHEDULED mode with ca
   assert.equal(src.includes('DATES_CACHE_TTL_MS'), true, 'must cache calendar dates briefly');
   assert.equal(src.includes('SLOTS_CACHE_TTL_MS'), true, 'must cache per-date slots briefly');
   assert.equal(src.includes('datesReqIdRef') && src.includes('slotsReqIdRef'), true, 'must guard against stale out-of-order responses');
+  assert.equal(src.includes('${activePincode}|'), true, 'must scope date and slot cache keys by activePincode');
   assert.equal(src.includes('slotsCacheRef.current.delete(slotCacheKey)'), true, 'must invalidate cached slots when a hold fails or returns 409');
 });

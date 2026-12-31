@@ -386,26 +386,31 @@ function AddressesScreen() {
     setShowSearchList(false);
   };
 
+  const pincodeCheckReqIdRef = React.useRef(0);
+
   // Handle PIN code input and live backend check
   const handlePincodeChange = async (val: string) => {
     const cleaned = val.replace(/\D/g, '').slice(0, 6);
     setPincode(cleaned);
     setErrors((prev) => ({ ...prev, pincode: '' }));
+    const reqId = ++pincodeCheckReqIdRef.current;
 
     if (cleaned.length === 6) {
       setPinServiceStatus({ checking: true, serviceable: null });
       try {
         const check = await bookingApi.checkServiceability(cleaned);
+        if (reqId !== pincodeCheckReqIdRef.current) return;
         setPinServiceStatus({
           checking: false,
           serviceable: check.serviceable,
           message: check.serviceable ? 'Serviceable' : 'Location Not Serviceable',
         });
       } catch {
+        if (reqId !== pincodeCheckReqIdRef.current) return;
         setPinServiceStatus({
           checking: false,
-          serviceable: false,
-          message: 'Location Not Serviceable',
+          serviceable: null,
+          message: 'Could not verify PIN code. Check connection and retry.',
         });
       }
     } else {

@@ -5,11 +5,12 @@
  * lightweight compatibility adapters so any legacy UI callers compile safely.
  */
 
-import React, { createContext, useCallback, useContext, useMemo, useReducer } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useReducer, useRef } from 'react';
 import {
   Addon,
   Address,
   BookableService,
+  bookingApi,
   CouponValidationResponse,
   DynamicServiceDetail,
   HoldResponse,
@@ -662,11 +663,23 @@ const CartContext = createContext<CartContextValue | null>(null);
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cart, dispatch] = useReducer(cartReducer, initialState);
+  const activeHoldRef = useRef<HoldResponse | null>(null);
+  activeHoldRef.current = cart.activeHold;
+
+  const releaseCurrentHoldBestEffort = useCallback(() => {
+    const hold = activeHoldRef.current;
+    if (hold?.holdId && hold?.lockToken) {
+      activeHoldRef.current = null;
+      bookingApi.releaseHold(hold.holdId, hold.lockToken).catch(() => {});
+    }
+  }, []);
 
   const selectServiceForBooking = useCallback(
-    (service: BookableService | DynamicServiceDetail, options?: SelectServiceOptions) =>
-      dispatch({ type: 'SELECT_SERVICE_FOR_BOOKING', payload: { service, options } }),
-    []
+    (service: BookableService | DynamicServiceDetail, options?: SelectServiceOptions) => {
+      releaseCurrentHoldBestEffort();
+      dispatch({ type: 'SELECT_SERVICE_FOR_BOOKING', payload: { service, options } });
+    },
+    [releaseCurrentHoldBestEffort]
   );
   const addServiceToCart = useCallback(
     (service: BookableService | DynamicServiceDetail, options?: SelectServiceOptions) =>
@@ -684,8 +697,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       durationLabel?: string;
       requestedDurationMinutes: number;
       unitPrice: number;
-    }) => dispatch({ type: 'UPDATE_ITEM_DURATION', payload }),
-    []
+    }) => {
+      releaseCurrentHoldBestEffort();
+      dispatch({ type: 'UPDATE_ITEM_DURATION', payload });
+    },
+    [releaseCurrentHoldBestEffort]
   );
   const setCategory = useCallback(
     (c: BookableService) => dispatch({ type: 'SET_CATEGORY', payload: c }),

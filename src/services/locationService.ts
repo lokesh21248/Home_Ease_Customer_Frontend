@@ -134,16 +134,23 @@ async function findInCache(lat: number, lng: number): Promise<FormattedAddress |
   await hydrateCache();
   const now = Date.now();
 
-  // 1. Exact quantized grid key hit (~11m)
+  // 1. Exact quantized grid key hit (~11m) — ignore legacy cached entries missing a 6-digit PIN
   const exactKey = getCoordKey(lat, lng);
   const exactMatch = memoryCache.get(exactKey);
-  if (exactMatch && now - exactMatch.timestamp < CACHE_TTL_MS) {
+  if (
+    exactMatch &&
+    now - exactMatch.timestamp < CACHE_TTL_MS &&
+    (exactMatch.address?.pincode || '').replace(/\D/g, '').length === 6
+  ) {
     return exactMatch.address;
   }
 
-  // 2. Spatial proximity hit (< 50m delta)
+  // 2. Spatial proximity hit (< 50m delta) — ignore entries missing a 6-digit PIN
   for (const entry of memoryCache.values()) {
-    if (now - entry.timestamp < CACHE_TTL_MS) {
+    if (
+      now - entry.timestamp < CACHE_TTL_MS &&
+      (entry.address?.pincode || '').replace(/\D/g, '').length === 6
+    ) {
       const dist = calculateDistanceMeters(lat, lng, entry.latitude, entry.longitude);
       if (dist <= MIN_DISTANCE_DELTA_METERS) {
         return entry.address;
@@ -700,10 +707,14 @@ export async function reverseGeocodeLocation(coords: UserCoordinates, options?: 
   }
 
   // 2. Direct Google Maps Geocoding API
+  let partialResult: FormattedAddress | null = null;
   const googleResult = await googleReverseGeocode(coords.latitude, coords.longitude);
   if (googleResult) {
-    saveToCache(coords.latitude, coords.longitude, googleResult);
-    return googleResult;
+    if ((googleResult.pincode || '').replace(/\D/g, '').length === 6) {
+      saveToCache(coords.latitude, coords.longitude, googleResult);
+      return googleResult;
+    }
+    partialResult = googleResult;
   }
 
   // 3. Backend Proxy reverse geocode (Spring Boot GeoService with server cache)
@@ -746,8 +757,13 @@ export async function reverseGeocodeLocation(coords: UserCoordinates, options?: 
         fullAddress,
       };
 
-      saveToCache(coords.latitude, coords.longitude, resolved);
-      return resolved;
+      if (pincode.length === 6) {
+        saveToCache(coords.latitude, coords.longitude, resolved);
+        return resolved;
+      }
+      if (!partialResult) {
+        partialResult = resolved;
+      }
     }
   } catch (backendErr) {
     console.log('[LocationService] Backend reverse geocode notice:', backendErr);
@@ -810,12 +826,19 @@ export async function reverseGeocodeLocation(coords: UserCoordinates, options?: 
           fullAddress,
         };
 
-        saveToCache(coords.latitude, coords.longitude, resolved);
-        return resolved;
+        if (pincode.length === 6) {
+          saveToCache(coords.latitude, coords.longitude, resolved);
+          return resolved;
+        }
+        return partialResult || resolved;
       }
     }
   } catch (error) {
     console.log('[LocationService] native reverseGeocode fallback notice:', error);
+  }
+
+  if (partialResult) {
+    return partialResult;
   }
 
   const coordinateLabel = `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}`;

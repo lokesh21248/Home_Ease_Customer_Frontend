@@ -46,6 +46,7 @@ export function useBookingStatus(
   const [error, setError] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancelledRef = useRef(false);
+  const latestStatusRef = useRef<BookingStage>(null);
 
   useEffect(() => {
     if (!bookingId) {
@@ -76,9 +77,11 @@ export function useBookingStatus(
         const json = await response.json();
 
         if (!cancelledRef.current) {
+          const nextStatus = (json.status as BookingStage) ?? null;
+          latestStatusRef.current = nextStatus;
           setData({
             bookingId: json.bookingId ?? bookingId,
-            status: (json.status as BookingStage) ?? null,
+            status: nextStatus,
             workerAssigned: json.workerAssigned ?? false,
             workerId: json.workerId,
             workerName: json.workerName,
@@ -99,7 +102,7 @@ export function useBookingStatus(
       } finally {
         // Schedule next poll (stop if terminal state reached)
         if (!cancelledRef.current) {
-          const currentStatus = data?.status;
+          const currentStatus = latestStatusRef.current;
           const isTerminal =
             currentStatus === 'COMPLETED' ||
             currentStatus === 'CANCELLED' ||

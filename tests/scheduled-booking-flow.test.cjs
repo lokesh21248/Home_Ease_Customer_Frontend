@@ -16,21 +16,31 @@ test('client.ts getAvailableDates never generates fake fallback dates on API err
   assert.ok(!block.includes('catch {'), 'must propagate real API errors');
 });
 
-test('client.ts holdSlot does not require pincode', () => {
+test('client.ts holdSlot passes verified 6-digit pincode when provided', () => {
   const src = read('src/api/client.ts');
   const start = src.indexOf('holdSlot:');
   assert.ok(start > 0);
   const block = src.slice(start, src.indexOf('releaseHold:', start));
-  assert.ok(block.includes('pincode?: string'), 'pincode must be optional on holdSlot');
-  assert.ok(block.includes("cleanPin.length === 6 ? { pincode: cleanPin } : {}"), 'must omit pincode when not provided');
+  assert.ok(block.includes('pincode?: string'), 'pincode must be accepted on holdSlot');
+  assert.ok(block.includes("cleanPin.length === 6 ? { pincode: cleanPin } : {}"), 'must attach normalized 6-digit pincode');
 });
 
-test('date-time.tsx has no fake fallback dates, no auto-selection, no capacity pincode bypass, and shows Retry + disabled slots', () => {
+test('client.ts getAvailableDates forwards verified 6-digit pincode query parameter', () => {
+  const src = read('src/api/client.ts');
+  const start = src.indexOf('getAvailableDates:');
+  assert.ok(start > 0);
+  const block = src.slice(start, src.indexOf('getAvailableSlots:', start));
+  assert.ok(block.includes('pincode?: string'), 'pincode must be accepted on getAvailableDates');
+  assert.ok(block.includes("params.append('pincode', cleanPin)"), 'must forward pincode to backend');
+});
+
+test('date-time.tsx has no fake fallback dates, no auto-selection, passes activePincode strictly, and shows Retry + disabled slots', () => {
   const src = read('app/booking/date-time.tsx');
   assert.ok(!src.includes('availableSlotsCount: 8'), 'must not fabricate fallback dates');
-  assert.ok(!src.includes('getCapacitySlots('), 'must not use pincode-dependent capacity slots endpoint');
+  assert.ok(!src.includes('getCapacitySlots('), 'must not use capacity slots endpoint directly');
   assert.ok(!src.includes('handleSelectSlot(firstOpen.time)'), 'must not auto-select or auto-hold first slot');
   assert.ok(!src.includes('const firstAvailable = dates.find'), 'must not auto-select first date');
+  assert.ok(src.includes('activePincode'), 'must resolve and forward activePincode');
   assert.ok(src.includes('setDatesError('), 'must surface calendar API failure');
   assert.ok(src.includes('Retry'), 'must render Retry button on error');
   assert.ok(src.includes('slotCardDisabled'), 'must render unavailable slots as disabled');
