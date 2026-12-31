@@ -181,58 +181,10 @@ function ManualLocationScreen() {
       return;
     }
 
-    const matchedPreset = PRESET_LOCALITIES.find((p) => p.pincode === pincode);
-    const area = pinResult.areaName || matchedPreset?.name || `PIN ${pincode}`;
-    const city = pinResult.city || 'Hyderabad';
-    const state = pinResult.state || 'Telangana';
-
-    setVerifyingServiceability(true);
-    const resolvedCoords = matchedPreset
-      ? { latitude: matchedPreset.latitude, longitude: matchedPreset.longitude }
-      : await geocodePincodeCoordinates(pincode, pinResult.areaName, pinResult.city);
-    setVerifyingServiceability(false);
-
-    if (!resolvedCoords) {
-      Alert.alert(
-        'Pin your exact doorstep',
-        `PIN code ${pincode} is serviceable! Please place the pin on your street or building so your partner reaches the right doorstep.`,
-        [{ text: 'Choose on map', onPress: () => router.setParams({ mode: 'map' }) }]
-      );
-      return;
-    }
-
-    const lat = resolvedCoords.latitude;
-    const lng = resolvedCoords.longitude;
-
-    const locationData: UserLocationData = {
-      coordinates: { latitude: lat, longitude: lng },
-      address: {
-        formattedAddress: `${area}, ${city} - ${pincode}`,
-        shortAddress: area,
-        area,
-        city,
-        state,
-        pincode,
-        addressLine: area,
-        fullAddress: `${area}, ${city}, ${state} - ${pincode}`,
-      },
-      isCustomSelected: true,
-    };
-
-    await selectLocation(locationData);
-    setCartAddress({
-      id: `pin-${pincode}`,
-      userId: '',
-      title: area,
-      addressLine: `${area}, ${city}`,
-      city,
-      state,
-      pincode,
-      lat,
-      lng,
-      isDefault: false,
-    });
-    router.back();
+    // A PIN identifies a service area, not the customer's doorstep. Never save a PIN
+    // centroid/preset coordinate as if it were the customer's actual location.
+    // The map screen reverse-geocodes the chosen point and verifies it belongs to this PIN.
+    router.setParams({ mode: 'map', expectedPincode: pincode });
   };
 
   // Handle Search input change with 300ms debounce
