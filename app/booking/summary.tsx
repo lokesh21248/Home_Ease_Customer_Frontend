@@ -102,6 +102,7 @@ export default function SummaryScreen() {
     setCoupon,
     setPaymentMethod,
     setAddress,
+    setActiveHold,
     updateQuantity,
     updateItemDuration,
     removeServiceFromCart,

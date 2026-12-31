@@ -250,6 +250,8 @@ export function LocationProvider({ children }: { children: ReactNode }) {
           setServiceability({
             serviceable: false,
             pincode: '',
+            city: null,
+            state: null,
             message: 'A 6-digit PIN code is required to check serviceability.',
           });
         }
@@ -293,6 +295,8 @@ export function LocationProvider({ children }: { children: ReactNode }) {
               setServiceability({
                 serviceable: false,
                 pincode: '',
+                city: null,
+                state: null,
                 message: 'A 6-digit PIN code is required to check serviceability.',
               });
             }
