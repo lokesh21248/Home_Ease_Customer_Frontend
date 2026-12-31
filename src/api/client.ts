@@ -1132,7 +1132,8 @@ export const bookingApi = {
     serviceId?: string,
     subServiceId?: string,
     days = 14,
-    durationMinutes?: number
+    durationMinutes?: number,
+    pincode?: string
   ): Promise<AvailableDate[]> => {
     const params = new URLSearchParams();
     if (serviceId) params.append('serviceId', serviceId);
@@ -1140,6 +1141,10 @@ export const bookingApi = {
     params.append('days', String(days));
     if (durationMinutes && durationMinutes > 0) {
       params.append('durationMinutes', String(durationMinutes));
+    }
+    const cleanPin = (pincode || '').replace(/\D/g, '');
+    if (cleanPin.length === 6) {
+      params.append('pincode', cleanPin);
     }
     return await request(`/bookings/available-dates?${params.toString()}`, { silent: true } as any, false);
   },

@@ -116,10 +116,13 @@ export async function updateAddress(
   payload: SaveAddressRequest,
   token?: string
 ): Promise<CustomerAddress> {
+  const cleanPin = (payload.pincode || '').replace(/\D/g, '');
   const backendPayload = {
     title: payload.label.charAt(0).toUpperCase() + payload.label.slice(1).toLowerCase(),
     addressLine: payload.formattedAddress,
     city: payload.formattedAddress.split(',').pop()?.trim() || 'Hyderabad',
+    state: payload.state || undefined,
+    pincode: cleanPin.length === 6 ? cleanPin : undefined,
     lat: payload.latitude,
     lng: payload.longitude,
     houseNumber: payload.houseNumber,

@@ -246,6 +246,14 @@ export function LocationProvider({ children }: { children: ReactNode }) {
         setAddress(saved.address);
         if (saved.address?.pincode && /^\d{6}$/.test(saved.address.pincode)) {
           void checkAddressServiceability(saved.address.pincode);
+        } else {
+          setServiceability({
+            serviceable: false,
+            pincode: '',
+            city: null,
+            state: null,
+            message: 'A 6-digit PIN code is required to check serviceability.',
+          });
         }
       }
 
@@ -283,6 +291,14 @@ export function LocationProvider({ children }: { children: ReactNode }) {
             await saveSelectedLocation({ coordinates: coords, address: rev, timestamp: Date.now() });
             if (rev.pincode && /^\d{6}$/.test(rev.pincode)) {
               void checkAddressServiceability(rev.pincode);
+            } else {
+              setServiceability({
+                serviceable: false,
+                pincode: '',
+                city: null,
+                state: null,
+                message: 'A 6-digit PIN code is required to check serviceability.',
+              });
             }
           }
         } else if (!saved && isMounted) {

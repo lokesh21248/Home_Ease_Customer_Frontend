@@ -102,6 +102,7 @@ export default function SummaryScreen() {
     setCoupon,
     setPaymentMethod,
     setAddress,
+    setActiveHold,
     updateQuantity,
     updateItemDuration,
     removeServiceFromCart,
@@ -303,8 +304,11 @@ export default function SummaryScreen() {
     recipientPincode,
   ]);
 
+  const serviceabilityReqIdRef = React.useRef(0);
+
   useEffect(() => {
     let isMounted = true;
+    const reqId = ++serviceabilityReqIdRef.current;
     async function verifyCurrentAddressService() {
       const rawPin = isForFriend
         ? recipientPincode
@@ -312,7 +316,7 @@ export default function SummaryScreen() {
       const pin = rawPin.replace(/\D/g, '');
 
       if (pin.length !== 6) {
-        if (isMounted) {
+        if (isMounted && reqId === serviceabilityReqIdRef.current) {
           setAddressServiceability({
             checking: false,
             serviceable: false,
@@ -323,7 +327,7 @@ export default function SummaryScreen() {
         return;
       }
 
-      if (isMounted) {
+      if (isMounted && reqId === serviceabilityReqIdRef.current) {
         setAddressServiceability({
           checking: true,
           serviceable: false,
@@ -334,7 +338,7 @@ export default function SummaryScreen() {
 
       try {
         const res = await bookingApi.checkServiceability(pin);
-        if (isMounted) {
+        if (isMounted && reqId === serviceabilityReqIdRef.current) {
           setAddressServiceability({
             checking: false,
             serviceable: res.serviceable,
@@ -345,7 +349,7 @@ export default function SummaryScreen() {
           });
         }
       } catch {
-        if (isMounted) {
+        if (isMounted && reqId === serviceabilityReqIdRef.current) {
           setAddressServiceability({
             checking: false,
             serviceable: false,
@@ -752,7 +756,7 @@ export default function SummaryScreen() {
           scheduledDate: cart.bookingType === 'SCHEDULED' ? scheduledDate : undefined,
           timeSlot:
             cart.bookingType === 'SCHEDULED'
-              ? (cart.selectedSlot?.time || '09:00 AM - 10:00 AM')
+              ? cart.selectedSlot?.time
               : undefined,
           expectedPricingVersion: serverQuote?.pricingVersion ?? expectedPricingVersion,
           ...(needsQuoteConfirm
@@ -816,8 +820,14 @@ export default function SummaryScreen() {
       } catch (valErr: any) {
         if (valErr?.status === 404 || valErr?.status === 501) {
           // Graceful fallback when running against an older backend node
-        } else if (valErr?.status === 400 || valErr?.status === 409) {
+        } else if (valErr?.status === 400 || valErr?.status === 409 || valErr?.status === 422) {
           Alert.alert('Cannot Confirm Booking', valErr?.message || 'Booking validation failed.');
+          return;
+        } else {
+          Alert.alert(
+            'Availability Check Failed',
+            valErr?.message || 'Could not validate booking availability right now. Please retry.'
+          );
           return;
         }
       }
@@ -962,6 +972,7 @@ export default function SummaryScreen() {
         e?.code !== 'PRICING_VERSION_MISMATCH' &&
         !/pricing version mismatch|price has changed|stale pricing/i.test(errMsg);
       if (isSlotUnavailableOrHoldExpired) {
+        setActiveHold(null);
         idempotencyKeyRef.current = generateUUID();
         Alert.alert(
           'Slot No Longer Available',
@@ -1653,45 +1664,49 @@ export default function SummaryScreen() {
             ₹{Math.round(serverQuote?.totalPayable ?? cart.total).toLocaleString('en-IN')}
           </Text>
         </View>
-        <TouchableOpacity
-          style={[
-            styles.placeBtn,
-            addressServiceability && !addressServiceability.retryable && !addressServiceability.serviceable && styles.placeBtnDisabled,
-          ]}
-          onPress={addressServiceability?.retryable ? () => setCheckAttempt(n => n + 1) : handlePlaceBooking}
-          disabled={bookingLoading || !!addressServiceability?.checking}
-          accessibilityRole="button"
-          activeOpacity={0.78}
-        >
-          <LinearGradient
-            colors={
-              addressServiceability && !addressServiceability.retryable && !addressServiceability.serviceable
-                ? ['#9CA3AF', '#6B7280']
-                : ['#087CF5', '#1245CE']
-            }
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0.8 }}
-            style={styles.placeBtnGradient}
-          >
-            {bookingLoading ? (
-              <View style={styles.loadingBtnRow}>
-                <ActivityIndicator color="#fff" size="small" />
-                <Text style={[styles.placeBtnText, { marginLeft: 8 }]}>Confirming…</Text>
-              </View>
-            ) : (
-              <View style={styles.loadingBtnRow}>
-                <Text style={styles.placeBtnText}>
-                {addressServiceability?.checking ? 'Checking availability…'
-                  : addressServiceability?.retryable ? 'Retry availability check'
-                  : addressServiceability && !addressServiceability.serviceable
-                  ? 'Location Not Serviceable'
-                  : 'Place Booking'}
-                </Text>
-                {addressServiceability?.serviceable && <ArrowRight size={20} color="white" />}
-              </View>
-            )}
-          </LinearGradient>
-        </TouchableOpacity>
+        {(() => {
+          const activePin = (isForFriend ? recipientPincode : cart.selectedAddress?.pincode || userLoc.address?.pincode || '').replace(/\D/g, '');
+          const pinMismatch = Boolean(addressServiceability && addressServiceability.pincode !== activePin);
+          const blockedByPin = Boolean(
+            addressServiceability &&
+              !addressServiceability.retryable &&
+              (pinMismatch || !addressServiceability.serviceable)
+          );
+          return (
+            <TouchableOpacity
+              style={[styles.placeBtn, blockedByPin && styles.placeBtnDisabled]}
+              onPress={addressServiceability?.retryable ? () => setCheckAttempt(n => n + 1) : handlePlaceBooking}
+              disabled={bookingLoading || !!addressServiceability?.checking || pinMismatch}
+              accessibilityRole="button"
+              activeOpacity={0.78}
+            >
+              <LinearGradient
+                colors={blockedByPin ? ['#9CA3AF', '#6B7280'] : ['#087CF5', '#1245CE']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0.8 }}
+                style={styles.placeBtnGradient}
+              >
+                {bookingLoading ? (
+                  <View style={styles.loadingBtnRow}>
+                    <ActivityIndicator color="#fff" size="small" />
+                    <Text style={[styles.placeBtnText, { marginLeft: 8 }]}>Confirming…</Text>
+                  </View>
+                ) : (
+                  <View style={styles.loadingBtnRow}>
+                    <Text style={styles.placeBtnText}>
+                    {addressServiceability?.checking || pinMismatch ? 'Checking availability…'
+                      : addressServiceability?.retryable ? 'Retry availability check'
+                      : addressServiceability && !addressServiceability.serviceable
+                      ? 'Location Not Serviceable'
+                      : 'Place Booking'}
+                    </Text>
+                    {!pinMismatch && addressServiceability?.serviceable && <ArrowRight size={20} color="white" />}
+                  </View>
+                )}
+              </LinearGradient>
+            </TouchableOpacity>
+          );
+        })()}
       </View>
     </View>
   );

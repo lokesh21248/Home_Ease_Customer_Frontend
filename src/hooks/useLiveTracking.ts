@@ -171,7 +171,7 @@ export function useLiveTracking({
   const trackingActiveRef = useRef(trackingActive);
   trackingActiveRef.current = trackingActive;
   const socketWorker = RELIABILITY_ENABLED ? workerId : undefined;
-  const socketWanted = allowWebSocket && Boolean(bookingId) && !isFinalStatus(status);
+  const socketWanted = allowWebSocket && Boolean(bookingId) && Boolean(enabled) && !isFinalStatus(status);
 
   // ───────────────────────── route (policy-driven, stale-safe) ─────────────────────────
 
