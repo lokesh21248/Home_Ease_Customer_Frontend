@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import MapView, { PROVIDER_GOOGLE } from 'react-native-maps';
 import { ArrowLeft, LocateFixed, MapPin, Search, X } from 'lucide-react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUserLocation } from '../../hooks/useUserLocation';
 import { useCart } from '../../context/CartContext';
@@ -22,6 +22,8 @@ function region(point: UserCoordinates, zoom = 0.004) {
 }
 
 export default function HomeLocationMap() {
+  const { expectedPincode } = useLocalSearchParams<{ expectedPincode?: string }>();
+  const requiredPincode = typeof expectedPincode === 'string' ? expectedPincode.replace(/\D/g, '') : '';
   const { location, selectLocation } = useUserLocation();
   const { setAddress } = useCart();
   const insets = useSafeAreaInsets();
@@ -91,6 +93,10 @@ export default function HomeLocationMap() {
           setError('No PIN code found. Move the pin or enter the PIN manually.');
           return;
         }
+        if (requiredPincode && address.pincode !== requiredPincode) {
+          setError(`This map point belongs to PIN ${address.pincode}, not the PIN ${requiredPincode} you entered. Move the pin inside your PIN-code area.`);
+          return;
+        }
         resolvedVersion.current = id;
         setCandidate({ coordinates: coords, address, isCustomSelected: true });
       } catch {
@@ -133,6 +139,10 @@ export default function HomeLocationMap() {
     if (!candidate || resolvedVersion.current !== version.current || saving.current || !candidate.address.pincode) return;
     const { address, coordinates } = candidate;
     const pin = candidate.address.pincode;
+    if (requiredPincode && pin !== requiredPincode) {
+      setError(`Selected location does not match PIN ${requiredPincode}. Please move the map pin.`);
+      return;
+    }
     saving.current = true;
     setSavingUI(true);
     const id = version.current;
