@@ -41,10 +41,8 @@ const DATES_CACHE_TTL_MS = 30_000;
 const SLOTS_CACHE_TTL_MS = 20_000;
 
 export const getIstDateStr = (): string => {
-  const d = new Date();
-  const istOffset = 5.5 * 60 * 60 * 1000;
-  const istDate = new Date(d.getTime() + (d.getTimezoneOffset() * 60 * 1000) + istOffset);
-  return istDate.toISOString().split('T')[0];
+  const istMs = Date.now() + 5.5 * 60 * 60 * 1000;
+  return new Date(istMs).toISOString().split('T')[0];
 };
 
 export const isSlotValidForDate = (slotTime: string, dateStr: string, minNoticeMins = 30): boolean => {
@@ -52,7 +50,7 @@ export const isSlotValidForDate = (slotTime: string, dateStr: string, minNoticeM
   if (dateStr > istDateStr) return true;
   if (dateStr < istDateStr) return false;
 
-  const startPart = slotTime.split('-')[0].trim();
+  const startPart = slotTime.split(/[\-–]/)[0].trim();
   const match = startPart.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
   if (!match) return false;
 
@@ -62,15 +60,19 @@ export const isSlotValidForDate = (slotTime: string, dateStr: string, minNoticeM
   if (mod === 'PM' && hrs < 12) hrs += 12;
   if (mod === 'AM' && hrs === 12) hrs = 0;
 
-  const d = new Date();
-  const istOffset = 5.5 * 60 * 60 * 1000;
-  const nowIst = new Date(d.getTime() + (d.getTimezoneOffset() * 60 * 1000) + istOffset);
-
-  const slotIst = new Date(nowIst);
-  slotIst.setHours(hrs, mins, 0, 0);
-
-  const minAllowedIst = new Date(nowIst.getTime() + minNoticeMins * 60 * 1000);
-  return slotIst.getTime() >= minAllowedIst.getTime();
+  const nowIstMs = Date.now() + 5.5 * 60 * 60 * 1000;
+  const nowIst = new Date(nowIstMs);
+  const slotIstMs = Date.UTC(
+    nowIst.getUTCFullYear(),
+    nowIst.getUTCMonth(),
+    nowIst.getUTCDate(),
+    hrs,
+    mins,
+    0,
+    0
+  );
+  const minAllowedMs = nowIstMs + minNoticeMins * 60 * 1000;
+  return slotIstMs >= minAllowedMs;
 };
 
 export default function DateTimeScreen() {
@@ -163,11 +165,17 @@ export default function DateTimeScreen() {
   const hasValidPincode = activePincode.length === 6;
   const prevPincodeRef = React.useRef(activePincode);
 
-  // Reset proceeding flag when returning to this screen so a subsequent back-out releases any active hold
+  // Reset proceeding flag when returning to this screen; refresh slots if hold was cleared (e.g. 409 from checkout)
   useFocusEffect(
     React.useCallback(() => {
+      const wasProceeding = proceedingToSummaryRef.current;
       proceedingToSummaryRef.current = false;
-    }, [])
+      if (wasProceeding && !activeHoldRef.current?.holdId && selectedDateStr) {
+        slotsCacheRef.current.clear();
+        setSelectedSlotTime(null);
+        setSlotsRetryTick((t) => t + 1);
+      }
+    }, [selectedDateStr])
   );
 
   // Release any active hold and clear cached availability when the customer's verified PIN code changes
@@ -262,7 +270,7 @@ export default function DateTimeScreen() {
     const fetchDates = async () => {
       const cacheKey = `${serviceId || ''}|${subServiceId || ''}|${activePincode}|${advanceBookingDays}|${estMins}`;
       const cached = datesCacheRef.current.get(cacheKey);
-      if (datesRetryTick === 0 && cached && Date.now() - cached.ts < DATES_CACHE_TTL_MS) {
+      if (cached && Date.now() - cached.ts < DATES_CACHE_TTL_MS) {
         if (mounted && reqId === datesReqIdRef.current) {
           setAvailableDates(cached.data);
           setDatesError('');
@@ -369,10 +377,14 @@ export default function DateTimeScreen() {
     setHoldError('');
     setIsHoldingSlot(true);
     try {
-      // Release previous hold if switching to a different slot
+      // Release previous hold and await completion before reserving a new slot (avoids capacity=1 race)
       const prevHold = activeHoldRef.current;
       if (prevHold?.holdId && prevHold?.lockToken) {
-        bookingApi.releaseHold(prevHold.holdId, prevHold.lockToken).catch(() => {});
+        try {
+          await bookingApi.releaseHold(prevHold.holdId, prevHold.lockToken);
+        } catch {
+          // Best-effort release; server also supersedes user-owned prior holds
+        }
         setActiveHold(null);
       }
 
@@ -423,7 +435,7 @@ export default function DateTimeScreen() {
     const fetchSlots = async () => {
       const slotCacheKey = `${serviceId || ''}|${subServiceId || ''}|${activePincode}|${selectedDateStr}|${estMins}`;
       const cached = slotsCacheRef.current.get(slotCacheKey);
-      if (slotsRetryTick === 0 && cached && Date.now() - cached.ts < SLOTS_CACHE_TTL_MS) {
+      if (cached && Date.now() - cached.ts < SLOTS_CACHE_TTL_MS) {
         if (mounted && reqId === slotsReqIdRef.current) {
           setAvailableSlots(cached.data);
           setSlotsError('');
@@ -470,13 +482,13 @@ export default function DateTimeScreen() {
   const handleContinue = () => {
     if (mode === 'INSTANT') {
       setBookingType('INSTANT', instantEtaMinutes);
-      const now = new Date();
+      const todayIst = getIstDateStr();
       const slotObj: TimeSlot = {
         time: 'Immediate Dispatch',
         available: true,
-        date: now.toISOString().split('T')[0],
+        date: todayIst,
       };
-      setSlot(slotObj, now.toISOString().split('T')[0]);
+      setSlot(slotObj, todayIst);
       proceedingToSummaryRef.current = true;
       router.push('/booking/summary');
     } else {
