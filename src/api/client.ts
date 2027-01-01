@@ -370,6 +370,8 @@ export interface BookingValidationRequest {
   expectedPricingVersion?: number;
   quoteConfirmed?: boolean;
   confirmedQuoteAmount?: number;
+  holdId?: string;
+  lockToken?: string;
 }
 
 export interface BookingValidationResponse {

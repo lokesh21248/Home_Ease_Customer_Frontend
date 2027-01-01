@@ -81,3 +81,20 @@ test('bookings.tsx and HomeRecentBookings.tsx never show Track Live for SCHEDULE
   const recent = read('src/components/home/HomeRecentBookings.tsx');
   assert.ok(recent.includes("item.bookingType === 'SCHEDULED'"));
 });
+
+test('Customer scheduled flow passes holdId/lockToken in validate, awaits releaseHold, checks expiry, and formats IST', () => {
+  const client = read('src/api/client.ts');
+  assert.match(client, /export interface BookingValidationRequest[\s\S]*holdId\?: string;[\s\S]*lockToken\?: string;/);
+
+  const dt = read('app/booking/date-time.tsx');
+  assert.match(dt, /await bookingApi\.releaseHold\(prevHold\.holdId, prevHold\.lockToken\)/);
+  assert.match(dt, /slotTime\.split\(\/\[\\-–\]\/\)/);
+  assert.match(dt, /if \(wasProceeding && !activeHoldRef\.current\?\.holdId && selectedDateStr\)/);
+
+  const summary = read('app/booking/summary.tsx');
+  assert.match(summary, /Slot Reservation Expired/);
+  assert.match(summary, /holdId:\s*cart\.activeHold\.holdId/);
+
+  const success = read('app/booking/success.tsx');
+  assert.match(success, /timeZone:\s*'Asia\/Kolkata'/);
+});

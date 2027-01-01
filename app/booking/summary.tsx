@@ -758,6 +758,18 @@ export default function SummaryScreen() {
             cart.bookingType === 'SCHEDULED'
               ? cart.selectedSlot?.time
               : undefined,
+          ...(cart.bookingType === 'SCHEDULED' &&
+          cart.activeHold?.holdId &&
+          cart.activeHold?.lockToken &&
+          (() => {
+            const wkPin = String(cart.activeHold?.windowKey || '').split(':')[1] || '';
+            return !/^\d{6}$/.test(wkPin) || wkPin === targetPincode;
+          })()
+            ? {
+                holdId: cart.activeHold.holdId,
+                lockToken: cart.activeHold.lockToken,
+              }
+            : {}),
           expectedPricingVersion: serverQuote?.pricingVersion ?? expectedPricingVersion,
           ...(needsQuoteConfirm
             ? {
@@ -916,13 +928,24 @@ export default function SummaryScreen() {
           Alert.alert('Select a Time Slot', 'Please go back and select an available time slot.');
           return;
         }
+        if (cart.activeHold?.expiresAt && new Date(cart.activeHold.expiresAt).getTime() <= Date.now()) {
+          setActiveHold(null);
+          Alert.alert(
+            'Slot Reservation Expired',
+            'Your 10-minute slot reservation expired. Please select a time slot again.',
+            [{ text: 'Select Slot', onPress: () => router.back() }]
+          );
+          return;
+        }
+        const wkPin = String(cart.activeHold?.windowKey || '').split(':')[1] || '';
+        const holdMatchesPin = !/^\d{6}$/.test(wkPin) || wkPin === targetPincode;
         booking = await bookingApi.createScheduledBooking({
           ...payload,
           bookingType: 'SCHEDULED',
           scheduledDate,
           timeSlot: slotText,
-          holdId: cart.activeHold?.holdId,
-          lockToken: cart.activeHold?.lockToken,
+          holdId: holdMatchesPin ? cart.activeHold?.holdId : undefined,
+          lockToken: holdMatchesPin ? cart.activeHold?.lockToken : undefined,
         });
       }
 

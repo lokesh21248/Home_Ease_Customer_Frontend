@@ -95,6 +95,7 @@ export default function BookingSuccessScreen() {
     if (!effectiveScheduledAt) return '';
     try {
       return new Date(effectiveScheduledAt).toLocaleDateString('en-IN', {
+        timeZone: 'Asia/Kolkata',
         weekday: 'short',
         day: '2-digit',
         month: 'short',
@@ -110,6 +111,7 @@ export default function BookingSuccessScreen() {
     if (!effectiveScheduledAt) return '';
     try {
       return new Date(effectiveScheduledAt).toLocaleTimeString('en-IN', {
+        timeZone: 'Asia/Kolkata',
         hour: '2-digit',
         minute: '2-digit',
       });
