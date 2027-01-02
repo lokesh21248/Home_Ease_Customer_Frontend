@@ -40,6 +40,7 @@ export default function BookingSuccessScreen() {
   }>();
 
   const [fetchedBooking, setFetchedBooking] = useState<Booking | null>(null);
+  const [hydrating, setHydrating] = useState(Boolean(params.bookingId && !params.bookingType));
   const scaleAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -70,14 +71,18 @@ export default function BookingSuccessScreen() {
             setFetchedBooking(data);
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => setHydrating(false));
+    } else {
+      setHydrating(false);
     }
   }, [params.bookingId, params.workerName, params.bookingType]);
 
   const effectiveType = String(
-    fetchedBooking?.bookingType || params.bookingType || 'INSTANT'
-  ).toUpperCase();
+    fetchedBooking?.bookingType || params.bookingType || ''
+  ).trim().toUpperCase();
   const isScheduled = effectiveType === 'SCHEDULED';
+  const isInstant = !hydrating && effectiveType === 'INSTANT';
   const effectiveServiceName =
     fetchedBooking?.serviceName || params.serviceName || 'Home Service';
   const effectiveWorkerName = fetchedBooking?.workerName || params.workerName || '';
@@ -219,7 +224,7 @@ export default function BookingSuccessScreen() {
 
       {/* Buttons */}
       <Animated.View style={[styles.bottomSection, { opacity: fadeAnim }]}>
-        {isScheduled ? (
+        {!isInstant ? (
           <TouchableOpacity
             style={styles.trackBtn}
             onPress={() => router.replace('/(tabs)/bookings')}
@@ -238,7 +243,12 @@ export default function BookingSuccessScreen() {
           <>
             <TouchableOpacity
               style={styles.trackBtn}
-              onPress={() => router.push(`/booking/track/${params.bookingId}`)}
+              onPress={() =>
+                router.push({
+                  pathname: '/booking/track/[id]',
+                  params: { id: params.bookingId ?? '', bookingType: 'INSTANT' },
+                })
+              }
               activeOpacity={0.85}
             >
               <LinearGradient
@@ -253,7 +263,12 @@ export default function BookingSuccessScreen() {
 
             <TouchableOpacity
               style={styles.detailsBtn}
-              onPress={() => router.push(`/booking/track/${params.bookingId}`)}
+              onPress={() =>
+                router.push({
+                  pathname: '/booking/track/[id]',
+                  params: { id: params.bookingId ?? '', bookingType: 'INSTANT' },
+                })
+              }
               activeOpacity={0.8}
             >
               <Text style={styles.detailsBtnText}>View Details</Text>
