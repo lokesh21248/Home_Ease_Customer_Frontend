@@ -26,7 +26,6 @@ interface NotificationItem {
   type: 'Bookings' | 'Offers' | 'Updates';
   iconBg: string;
   targetId?: string;
-  bookingType?: string;
 }
 
 const TABS: Tab[] = ['All', 'Bookings', 'Offers', 'Updates'];
@@ -50,27 +49,12 @@ export default function NotificationsScreen() {
       // Transform real bookings into notifications
       bookings.forEach((b) => {
         const shortId = b.bookingId.slice(0, 6).toUpperCase();
-        const isScheduled = String(b.bookingType || '').trim().toUpperCase() === 'SCHEDULED';
         const date = new Date(b.scheduledAt).toLocaleDateString('en-IN', {
-          timeZone: 'Asia/Kolkata',
           day: '2-digit',
           month: 'short',
         });
 
-        if (b.status === 'CONFIRMED') {
-          items.push({
-            id: `booking-${b.bookingId}`,
-            title: isScheduled ? 'Scheduled Booking Confirmed' : 'Booking Confirmed',
-            body: `${b.workerName || 'A partner'} is assigned for your ${b.serviceName} on ${date}.`,
-            time: 'Scheduled',
-            icon: '📅',
-            read: false,
-            type: 'Bookings',
-            iconBg: '#EFF6FF',
-            targetId: b.bookingId,
-            bookingType: b.bookingType,
-          });
-        } else if (b.status === 'SEARCHING') {
+        if (b.status === 'SEARCHING') {
           items.push({
             id: `booking-${b.bookingId}`,
             title: 'Booking Placed',
@@ -81,23 +65,18 @@ export default function NotificationsScreen() {
             type: 'Bookings',
             iconBg: '#EFF6FF',
             targetId: b.bookingId,
-            bookingType: b.bookingType,
           });
         } else if (b.status === 'ACCEPTED') {
-          const hasVisiblePin = !isScheduled && b.pinCode && b.pinCode !== '****';
           items.push({
             id: `booking-${b.bookingId}`,
             title: 'Partner Assigned!',
-            body: isScheduled
-              ? `${b.workerName || 'A partner'} is confirmed for your scheduled ${b.serviceName} on ${date}.`
-              : `${b.workerName || 'A partner'} accepted your booking for ${b.serviceName}.${hasVisiblePin ? ` Share PIN ${b.pinCode} upon arrival.` : ''}`,
+            body: `${b.workerName || 'A partner'} accepted your booking for ${b.serviceName}. Share PIN ${b.pinCode} upon arrival.`,
             time: 'Upcoming',
-            icon: isScheduled ? '📅' : '🚗',
+            icon: '🚗',
             read: false,
             type: 'Bookings',
             iconBg: '#ECFDF5',
             targetId: b.bookingId,
-            bookingType: b.bookingType,
           });
         } else if (b.status === 'IN_PROGRESS') {
           items.push({
@@ -110,7 +89,6 @@ export default function NotificationsScreen() {
             type: 'Bookings',
             iconBg: '#FEF3C7',
             targetId: b.bookingId,
-            bookingType: b.bookingType,
           });
         } else if (b.status === 'COMPLETED') {
           items.push({
@@ -123,7 +101,6 @@ export default function NotificationsScreen() {
             type: 'Bookings',
             iconBg: '#F0FDF4',
             targetId: b.bookingId,
-            bookingType: b.bookingType,
           });
         }
       });
@@ -225,10 +202,7 @@ export default function NotificationsScreen() {
                   ns.map((n) => (n.id === item.id ? { ...n, read: true } : n))
                 );
                 if (item.type === 'Bookings' && item.targetId) {
-                  router.push({
-                    pathname: '/booking/track/[id]',
-                    params: { id: item.targetId, ...(item.bookingType ? { bookingType: item.bookingType } : {}) },
-                  });
+                  router.push(`/booking/track/${item.targetId}`);
                 }
               }}
             >

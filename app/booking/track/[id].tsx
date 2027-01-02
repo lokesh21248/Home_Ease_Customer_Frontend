@@ -63,7 +63,7 @@ const TRACKING_STEPS = [
 
 export default function TrackingScreen() {
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ id?: string; bookingId?: string; bookingType?: string }>();
+  const params = useLocalSearchParams<{ id?: string; bookingId?: string }>();
   const id = params.id || params.bookingId;
 
   const [booking, setBooking] = useState<Booking | null>(null);
@@ -103,10 +103,8 @@ export default function TrackingScreen() {
   const pollingRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const requestSequence = useRef(0);
 
-  const isScheduledBooking = booking?.bookingType === 'SCHEDULED'
-    || String(booking?.bookingType || (!booking ? params.bookingType : '') || '').trim().toUpperCase() === 'SCHEDULED';
-  const isInstantBooking = booking?.bookingType === 'INSTANT'
-    || String(booking?.bookingType || '').trim().toUpperCase() === 'INSTANT';
+  const isScheduledBooking = booking?.bookingType === 'SCHEDULED';
+  const isInstantBooking = booking?.bookingType === 'INSTANT';
 
   // 1. Foreground Customer Live Device GPS (STRICTLY INSTANT bookings only — never started for SCHEDULED)
   const {
@@ -188,24 +186,22 @@ export default function TrackingScreen() {
     };
   }, [id, pinScope, fetchServicePin]);
 
-  // Polling with fast cadence on INSTANT SEARCHING / ARRIVED / ACCEPTED; gentle cadence on SCHEDULED; stops when terminal
+  // Polling with fast cadence on SEARCHING / ARRIVED / ACCEPTED; pauses in background & stops when terminal
   useEffect(() => {
     void fetchBooking(true);
     if (
       booking?.status === 'COMPLETED' ||
       booking?.status === 'CANCELLED' ||
-      booking?.status === 'WORKER_NOT_FOUND' ||
-      booking?.status === 'EXPIRED'
+      booking?.status === 'WORKER_NOT_FOUND'
     ) {
       return;
     }
-    const pollInterval = isScheduledBooking
-      ? (booking?.status === 'ARRIVED' || booking?.status === 'IN_PROGRESS' ? 15000 : 30000)
-      : booking?.status === 'SEARCHING'
-      ? 3500
-      : booking?.status === 'ACCEPTED' || booking?.status === 'ON_THE_WAY'
-      ? 5000
-      : 10000;
+    const pollInterval =
+      booking?.status === 'SEARCHING'
+        ? 3500
+        : booking?.status === 'ACCEPTED' || booking?.status === 'ON_THE_WAY'
+        ? 5000
+        : 10000;
     pollingRef.current = setInterval(() => {
       if (appStateRef.current === 'active') {
         void fetchBooking();
@@ -215,7 +211,7 @@ export default function TrackingScreen() {
       requestSequence.current += 1;
       if (pollingRef.current) clearInterval(pollingRef.current);
     };
-  }, [fetchBooking, booking?.status, isScheduledBooking]);
+  }, [fetchBooking, booking?.status]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => {
@@ -391,7 +387,6 @@ export default function TrackingScreen() {
   // 3. Live Partner Travel Tracking (ONLY active for INSTANT bookings while partner is travelling)
   // Scheduled bookings NEVER initialize live tracking, GPS, WS tracking, ETA, or route requests.
   const trackingEnabled =
-    isInstantBooking &&
     !isScheduledBooking &&
     booking?.bookingType !== 'SCHEDULED' &&
     Boolean(booking?.bookingType) &&
@@ -418,7 +413,6 @@ export default function TrackingScreen() {
     bookingId: id,
     status: booking?.status,
     workerId: booking?.workerId,
-    bookingType: booking?.bookingType ?? params.bookingType,
     enabled: trackingEnabled,
     pollIntervalMs: 7000,
     onBookingEvent: handleBookingEvent,
@@ -698,77 +692,6 @@ export default function TrackingScreen() {
   }, [booking, bookingError, hasPartnerLocation, isGpsStale, etaText, etaSeconds, routeNotice, trackingStatusLabel, isLiveConnected]);
 
   // =========================================================================
-  // 0. INITIAL LOADING / ERROR GUARD: Never flash Google Maps or "Live Tracking"
-  //    before bookingType is verified from the backend (especially for SCHEDULED).
-  // =========================================================================
-  if (!booking) {
-    return (
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StatusBar style="dark" />
-        <View style={styles.header}>
-          <Pressable
-            style={styles.backBtn}
-            onPress={() => router.back()}
-            accessibilityLabel="Go back"
-            hitSlop={8}
-          >
-            <Ionicons name="arrow-back" size={22} color={Colors.textPrimary} />
-          </Pressable>
-          <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>
-              {isScheduledBooking ? 'Scheduled Booking' : 'Booking Details'}
-            </Text>
-            {id ? (
-              <Text style={styles.headerSub} numberOfLines={1}>
-                #{id.substring(0, 8).toUpperCase()}
-              </Text>
-            ) : null}
-          </View>
-          <View style={{ width: 36 }} />
-        </View>
-
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
-          {bookingError ? (
-            <>
-              <View style={[styles.completedHeroIcon, { backgroundColor: '#FEF2F2', marginBottom: 14 }]}>
-                <Ionicons name="alert-circle-outline" size={44} color="#DC2626" />
-              </View>
-              <Text style={styles.completedHeroTitle}>Could Not Load Booking</Text>
-              <Text style={[styles.completedHeroDesc, { textAlign: 'center', marginTop: 6, marginBottom: 20 }]}>
-                {bookingError}
-              </Text>
-              <View style={[styles.terminalActionsWrap, { width: '100%' }]}>
-                <Pressable
-                  style={styles.primaryActionButton}
-                  onPress={() => void fetchBooking(true)}
-                  accessibilityRole="button"
-                >
-                  <Ionicons name="refresh" size={18} color="#FFFFFF" />
-                  <Text style={styles.primaryActionText}>Retry</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.secondaryActionButton}
-                  onPress={() => router.replace('/(tabs)/bookings')}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.secondaryActionText}>Back to My Bookings</Text>
-                </Pressable>
-              </View>
-            </>
-          ) : (
-            <>
-              <ActivityIndicator size="large" color={Colors.primary} />
-              <Text style={[styles.completedHeroDesc, { marginTop: 14 }]}>
-                Loading booking details…
-              </Text>
-            </>
-          )}
-        </View>
-      </View>
-    );
-  }
-
-  // =========================================================================
   // 1. CANCELLED STATE: No live tracking map. Clean status with refund info.
   // =========================================================================
   if (booking?.status === 'CANCELLED') {
@@ -804,9 +727,7 @@ export default function TrackingScreen() {
             </View>
             <Text style={styles.cancelledHeroTitle}>Booking Cancelled</Text>
             <Text style={styles.cancelledHeroDesc}>
-              {isScheduledBooking
-                ? 'This scheduled appointment has been cancelled and no technician will visit.'
-                : 'This booking has been cancelled. Road tracking is closed and no technician will visit.'}
+              This booking has been cancelled. Road tracking is closed and no technician will visit.
             </Text>
           </View>
 
@@ -1462,7 +1383,6 @@ export default function TrackingScreen() {
   if (isScheduledBooking) {
     const schedDateLabel = booking?.scheduledAt
       ? new Date(booking.scheduledAt).toLocaleDateString('en-IN', {
-          timeZone: 'Asia/Kolkata',
           weekday: 'short',
           day: '2-digit',
           month: 'short',
@@ -1471,27 +1391,10 @@ export default function TrackingScreen() {
       : '';
     const schedTimeLabel = booking?.scheduledAt
       ? new Date(booking.scheduledAt).toLocaleTimeString('en-IN', {
-          timeZone: 'Asia/Kolkata',
           hour: '2-digit',
           minute: '2-digit',
         })
       : '';
-    const scheduledStatusTitle =
-      booking.status === 'CONFIRMED'
-        ? 'Appointment Confirmed'
-        : booking.status === 'ACCEPTED'
-        ? 'Partner Assigned'
-        : booking.status === 'ON_THE_WAY'
-        ? 'Partner Scheduled'
-        : booking.status === 'EXPIRED'
-        ? 'Booking Expired'
-        : booking.status === 'PENDING' || booking.status === 'REQUESTED'
-        ? 'Booking Pending'
-        : `Scheduled • ${booking.status}`;
-    const isCancellableScheduled =
-      booking.status !== 'EXPIRED' &&
-      booking.status !== 'REJECTED' &&
-      booking.status !== 'WORKER_NOT_FOUND';
 
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -1520,10 +1423,10 @@ export default function TrackingScreen() {
             <View style={[styles.completedHeroIcon, { backgroundColor: '#EFF6FF' }]}>
               <Ionicons name="calendar" size={44} color={Colors.primary} />
             </View>
-            <Text style={styles.completedHeroTitle}>{scheduledStatusTitle}</Text>
+            <Text style={styles.completedHeroTitle}>Booking {booking.status}</Text>
             <Text style={styles.completedHeroDesc}>
               {schedDateLabel}
-              {schedTimeLabel ? ` at ${schedTimeLabel} IST` : ''}
+              {schedTimeLabel ? ` at ${schedTimeLabel}` : ''}
             </Text>
           </View>
 
@@ -1574,7 +1477,7 @@ export default function TrackingScreen() {
             {schedTimeLabel ? (
               <View style={styles.terminalDetailRow}>
                 <Text style={styles.terminalDetailLabel}>Time</Text>
-                <Text style={styles.terminalDetailValue}>{schedTimeLabel} IST</Text>
+                <Text style={styles.terminalDetailValue}>{schedTimeLabel}</Text>
               </View>
             ) : null}
             <View style={styles.terminalDetailRow}>
@@ -1589,25 +1492,17 @@ export default function TrackingScreen() {
                 ₹{booking?.totalAmount ?? 0}
               </Text>
             </View>
-            <View style={styles.terminalDetailRow}>
-              <Text style={styles.terminalDetailLabel}>Arrival PIN</Text>
-              <Text style={styles.terminalDetailValue}>
-                Shown here when partner arrives at your doorstep
-              </Text>
-            </View>
           </View>
 
           <View style={styles.terminalActionsWrap}>
-            {isCancellableScheduled ? (
-              <Pressable
-                style={[styles.secondaryActionButton, { borderColor: '#FCA5A5' }]}
-                onPress={handleCancelBooking}
-                accessibilityRole="button"
-              >
-                <Ionicons name="close-circle-outline" size={18} color="#DC2626" />
-                <Text style={[styles.secondaryActionText, { color: '#DC2626' }]}>Cancel Booking</Text>
-              </Pressable>
-            ) : null}
+            <Pressable
+              style={[styles.secondaryActionButton, { borderColor: '#FCA5A5' }]}
+              onPress={handleCancelBooking}
+              accessibilityRole="button"
+            >
+              <Ionicons name="close-circle-outline" size={18} color="#DC2626" />
+              <Text style={[styles.secondaryActionText, { color: '#DC2626' }]}>Cancel Booking</Text>
+            </Pressable>
             <Pressable
               style={styles.primaryActionButton}
               onPress={() => router.replace('/(tabs)/bookings')}
