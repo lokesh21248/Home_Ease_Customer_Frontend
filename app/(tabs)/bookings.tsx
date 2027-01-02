@@ -66,8 +66,13 @@ function BookingCard({
 }) {
   const badge = STATUS_BADGE[booking.status] || STATUS_BADGE.SEARCHING;
   const date = new Date(booking.scheduledAt);
-  const dateStr = date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  const timeStr = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  const dateStr = date.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
+  const timeStr = date.toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
+  const openBookingDetails = () =>
+    router.push({
+      pathname: '/booking/track/[id]',
+      params: { id: booking.bookingId, ...(booking.bookingType ? { bookingType: booking.bookingType } : {}) },
+    });
 
   return (
     <Pressable style={styles.bookingCard} onPress={onPress}>
@@ -150,7 +155,7 @@ function BookingCard({
               style={styles.actionBtnOutline}
               onPress={(e) => {
                 e.stopPropagation();
-                router.push(`/booking/track/${booking.bookingId}`);
+                openBookingDetails();
               }}
             >
               <Text style={styles.actionBtnOutlineText}>
@@ -171,7 +176,7 @@ function BookingCard({
         {getTab(booking.status) === 'Ongoing' && (
           <Pressable
             style={styles.actionBtnPrimary}
-            onPress={() => router.push(`/booking/track/${booking.bookingId}`)}
+            onPress={openBookingDetails}
           >
             <Text style={styles.actionBtnPrimaryText}>
               {booking.bookingType === 'SCHEDULED' ? 'View Details' : 'Track Live'}
@@ -188,7 +193,7 @@ function BookingCard({
             </Pressable>
             <Pressable
               style={styles.actionBtnOutline}
-              onPress={() => router.push(`/booking/track/${booking.bookingId}`)}
+              onPress={openBookingDetails}
             >
               <Text style={styles.actionBtnOutlineText}>View Details</Text>
             </Pressable>
@@ -197,7 +202,7 @@ function BookingCard({
         {booking.status === 'CANCELLED' && (
           <Pressable
             style={styles.actionBtnOutlineFull}
-            onPress={() => router.push(`/booking/track/${booking.bookingId}`)}
+            onPress={openBookingDetails}
           >
             <Text style={styles.actionBtnOutlineText}>View Details</Text>
           </Pressable>
@@ -313,7 +318,12 @@ export default function BookingsScreen() {
             renderItem={({ item }) => (
               <BookingCard
                 booking={item}
-                onPress={() => router.push(`/booking/track/${item.bookingId}`)}
+                onPress={() =>
+                  router.push({
+                    pathname: '/booking/track/[id]',
+                    params: { id: item.bookingId, ...(item.bookingType ? { bookingType: item.bookingType } : {}) },
+                  })
+                }
                 onCancel={() => handleCancelBooking(item.bookingId)}
               />
             )}

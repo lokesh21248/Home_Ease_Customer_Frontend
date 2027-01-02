@@ -63,6 +63,7 @@ interface UseLiveTrackingProps {
   bookingId?: string;
   status?: string;
   workerId?: string | null;
+  bookingType?: string | null;
   /** Booking has an assigned worker and is in a travel status. */
   enabled?: boolean;
   /** HTTP fallback poll interval, used ONLY while the WebSocket is disconnected. */
@@ -87,6 +88,7 @@ export function useLiveTracking({
   bookingId,
   status,
   workerId,
+  bookingType,
   enabled = true,
   pollIntervalMs = 7_000,
   onBookingEvent,
@@ -164,14 +166,16 @@ export function useLiveTracking({
 
   const allowWebSocket = TRACKING_TRANSPORT !== 'polling';
   const allowPeriodicPolling = TRACKING_TRANSPORT !== 'websocket';
-  const isTravelStage = trackingLifecycleManager.isTravelTrackingAuthorized(bookingId, status);
+  const isScheduledBookingType = String(bookingType || '').trim().toUpperCase() === 'SCHEDULED';
+  const effectiveEnabled = Boolean(enabled) && !isScheduledBookingType;
+  const isTravelStage = trackingLifecycleManager.isTravelTrackingAuthorized(bookingId, status, bookingType ?? undefined);
   const trackingActive = Boolean(
-    bookingId && enabled && isTravelStage && !isTerminalForTravel(status) && !trackingEnded,
+    bookingId && effectiveEnabled && isTravelStage && !isTerminalForTravel(status) && !trackingEnded,
   );
   const trackingActiveRef = useRef(trackingActive);
   trackingActiveRef.current = trackingActive;
   const socketWorker = RELIABILITY_ENABLED ? workerId : undefined;
-  const socketWanted = allowWebSocket && Boolean(bookingId) && Boolean(enabled) && !isFinalStatus(status);
+  const socketWanted = allowWebSocket && Boolean(bookingId) && effectiveEnabled && !isFinalStatus(status);
 
   // ───────────────────────── route (policy-driven, stale-safe) ─────────────────────────
 
