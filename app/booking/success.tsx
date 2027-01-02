@@ -75,9 +75,10 @@ export default function BookingSuccessScreen() {
   }, [params.bookingId, params.workerName, params.bookingType]);
 
   const effectiveType = String(
-    fetchedBooking?.bookingType || params.bookingType || 'INSTANT'
+    fetchedBooking?.bookingType || params.bookingType || ''
   ).toUpperCase();
   const isScheduled = effectiveType === 'SCHEDULED';
+  const isInstant = effectiveType === 'INSTANT';
   const effectiveServiceName =
     fetchedBooking?.serviceName || params.serviceName || 'Home Service';
   const effectiveWorkerName = fetchedBooking?.workerName || params.workerName || '';
@@ -217,26 +218,11 @@ export default function BookingSuccessScreen() {
 
       {/* Buttons */}
       <Animated.View style={[styles.bottomSection, { opacity: fadeAnim }]}>
-        {isScheduled ? (
-          <TouchableOpacity
-            style={styles.trackBtn}
-            onPress={() => router.replace('/(tabs)/bookings')}
-            activeOpacity={0.85}
-          >
-            <LinearGradient
-              colors={['#2563EB', '#1D4ED8']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.trackBtnGradient}
-            >
-              <Text style={styles.trackBtnText}>View My Bookings</Text>
-            </LinearGradient>
-          </TouchableOpacity>
-        ) : (
+        {isInstant ? (
           <>
             <TouchableOpacity
               style={styles.trackBtn}
-              onPress={() => router.push(`/booking/track/${params.bookingId}`)}
+              onPress={() => router.replace(`/booking/track/${params.bookingId}`)}
               activeOpacity={0.85}
             >
               <LinearGradient
@@ -251,12 +237,27 @@ export default function BookingSuccessScreen() {
 
             <TouchableOpacity
               style={styles.detailsBtn}
-              onPress={() => router.push(`/booking/track/${params.bookingId}`)}
+              onPress={() => router.replace(`/booking/track/${params.bookingId}`)}
               activeOpacity={0.8}
             >
               <Text style={styles.detailsBtnText}>View Details</Text>
             </TouchableOpacity>
           </>
+        ) : (
+          <TouchableOpacity
+            style={styles.trackBtn}
+            onPress={() => router.replace('/(tabs)/bookings')}
+            activeOpacity={0.85}
+          >
+            <LinearGradient
+              colors={['#2563EB', '#1D4ED8']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.trackBtnGradient}
+            >
+              <Text style={styles.trackBtnText}>View My Bookings</Text>
+            </LinearGradient>
+          </TouchableOpacity>
         )}
 
         <TouchableOpacity

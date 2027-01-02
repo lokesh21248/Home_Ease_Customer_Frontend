@@ -52,12 +52,23 @@ export class TrackingLifecycleManager {
   }
 
   /**
-   * Evaluates whether live travel tracking is authorized for the given booking stage.
-   * STRICT: ONLY true during travel stage (ON_THE_WAY or ACCEPTED/CONFIRMED before arrival).
-   * ALWAYS returns FALSE once ARRIVED, IN_PROGRESS, COMPLETED, or CANCELLED.
+   * Evaluates whether live travel tracking is authorized for the given booking stage and type.
+   * STRICT: ONLY true for explicitly INSTANT bookings during travel stage (ON_THE_WAY or ACCEPTED/CONFIRMED before arrival).
+   * ALWAYS returns FALSE for SCHEDULED or unknown bookingType, and once ARRIVED, IN_PROGRESS, COMPLETED, or CANCELLED.
    */
-  public isTravelTrackingAuthorized(bookingId?: string, bookingStatus?: string): boolean {
+  public isTravelTrackingAuthorized(
+    bookingId?: string,
+    bookingStatus?: string,
+    bookingType?: string | null
+  ): boolean {
     if (!bookingId) return false;
+
+    if (bookingType !== undefined) {
+      const normalizedType = String(bookingType || '').trim().toUpperCase();
+      if (normalizedType !== 'INSTANT') {
+        return false;
+      }
+    }
 
     // Check cached state
     const cachedState = this.sessionStates.get(bookingId);

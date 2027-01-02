@@ -902,7 +902,7 @@ export default function SummaryScreen() {
           (isForFriend
             ? `${targetAddressLine}, ${targetCity} (${targetPincode})`
             : `${targetAddressLine}, ${targetCity}`);
-        const confirmedType = String(booking.bookingType || cart.bookingType || 'INSTANT').toUpperCase();
+        const confirmedType = String(booking.bookingType || cart.bookingType || '').toUpperCase();
         const confirmedDate = cart.bookingType === 'SCHEDULED' ? scheduledDate : '';
         const confirmedSlot = cart.bookingType === 'SCHEDULED' ? (cart.selectedSlot?.time || '') : '';
         clearCart();

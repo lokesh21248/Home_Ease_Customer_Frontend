@@ -64,10 +64,34 @@ test('track/[id].tsx disables GPS and live tracking strictly for SCHEDULED booki
   assert.ok(src.includes('if (isScheduledBooking) {'), 'must render static scheduled details card without map');
 });
 
-test('bookings.tsx and HomeRecentBookings.tsx never show Track Live for SCHEDULED bookings', () => {
+test('bookings.tsx and HomeRecentBookings.tsx never show Track Live for SCHEDULED bookings and prevent duplicate route pushes', () => {
   const bookings = read('app/(tabs)/bookings.tsx');
   assert.ok(bookings.includes("booking.bookingType === 'SCHEDULED' ? 'View Details' : 'Track Live'"));
   assert.ok(bookings.includes("booking.bookingType === 'SCHEDULED' ? 'View Details' : 'Track'"));
+  assert.ok(bookings.includes('openBookingDetails'), 'must debounce booking detail navigation to prevent duplicate screens');
+  const stopPropCount = (bookings.match(/e\.stopPropagation\(\)/g) || []).length;
+  assert.ok(stopPropCount >= 6, 'all nested booking card action buttons must stop event propagation');
   const recent = read('src/components/home/HomeRecentBookings.tsx');
   assert.ok(recent.includes("item.bookingType === 'SCHEDULED'"));
+});
+
+test('no dangerous bookingType ?? INSTANT fallback and tracking layer itself rejects SCHEDULED/unknown types', () => {
+  const success = read('app/booking/success.tsx');
+  assert.ok(!success.includes("params.bookingType || 'INSTANT'"), 'success.tsx must not fall back to INSTANT');
+  assert.ok(success.includes("const isInstant = effectiveType === 'INSTANT'"));
+
+  const summary = read('app/booking/summary.tsx');
+  assert.ok(!summary.includes("cart.bookingType || 'INSTANT'"), 'summary.tsx must not fall back to INSTANT');
+
+  const hook = read('src/hooks/useLiveTracking.ts');
+  assert.ok(hook.includes("const isExplicitlyInstant = String(bookingType || '').trim().toUpperCase() === 'INSTANT'"));
+  assert.ok(hook.includes('allowWebSocket && Boolean(bookingId) && isExplicitlyInstant && !isFinalStatus(status)'));
+
+  const mgr = read('src/services/TrackingLifecycleManager.ts');
+  assert.ok(mgr.includes("if (normalizedType !== 'INSTANT')"));
+
+  const track = read('app/booking/track/[id].tsx');
+  assert.ok(track.includes('if (!booking) {'), 'must render loading state before authoritative booking loads');
+  assert.ok(track.includes('cancelInFlightRef'), 'must guard against duplicate cancellation API calls');
+  assert.ok(track.includes('bookingType: booking?.bookingType'), 'must pass bookingType explicitly to useLiveTracking');
 });

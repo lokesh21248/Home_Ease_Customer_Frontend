@@ -150,7 +150,7 @@ function BookingCard({
               style={styles.actionBtnOutline}
               onPress={(e) => {
                 e.stopPropagation();
-                router.push(`/booking/track/${booking.bookingId}`);
+                onPress();
               }}
             >
               <Text style={styles.actionBtnOutlineText}>
@@ -171,7 +171,10 @@ function BookingCard({
         {getTab(booking.status) === 'Ongoing' && (
           <Pressable
             style={styles.actionBtnPrimary}
-            onPress={() => router.push(`/booking/track/${booking.bookingId}`)}
+            onPress={(e) => {
+              e.stopPropagation();
+              onPress();
+            }}
           >
             <Text style={styles.actionBtnPrimaryText}>
               {booking.bookingType === 'SCHEDULED' ? 'View Details' : 'Track Live'}
@@ -182,13 +185,19 @@ function BookingCard({
           <>
             <Pressable
               style={styles.actionBtnOutline}
-              onPress={() => router.push('/(tabs)')}
+              onPress={(e) => {
+                e.stopPropagation();
+                router.push('/(tabs)');
+              }}
             >
               <Text style={styles.actionBtnOutlineText}>Book Again</Text>
             </Pressable>
             <Pressable
               style={styles.actionBtnOutline}
-              onPress={() => router.push(`/booking/track/${booking.bookingId}`)}
+              onPress={(e) => {
+                e.stopPropagation();
+                onPress();
+              }}
             >
               <Text style={styles.actionBtnOutlineText}>View Details</Text>
             </Pressable>
@@ -197,7 +206,10 @@ function BookingCard({
         {booking.status === 'CANCELLED' && (
           <Pressable
             style={styles.actionBtnOutlineFull}
-            onPress={() => router.push(`/booking/track/${booking.bookingId}`)}
+            onPress={(e) => {
+              e.stopPropagation();
+              onPress();
+            }}
           >
             <Text style={styles.actionBtnOutlineText}>View Details</Text>
           </Pressable>
@@ -216,6 +228,16 @@ export default function BookingsScreen() {
   const [selectedBookingForCancel, setSelectedBookingForCancel] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState<string>('Need to reschedule to a different time');
   const [isCancelling, setIsCancelling] = useState(false);
+  const lastNavRef = React.useRef<{ id: string; at: number } | null>(null);
+
+  const openBookingDetails = useCallback((bookingId: string) => {
+    const now = Date.now();
+    if (lastNavRef.current && lastNavRef.current.id === bookingId && now - lastNavRef.current.at < 700) {
+      return;
+    }
+    lastNavRef.current = { id: bookingId, at: now };
+    router.push(`/booking/track/${bookingId}`);
+  }, []);
 
   const CANCELLATION_REASONS = [
     'Need to reschedule to a different time',
@@ -313,7 +335,7 @@ export default function BookingsScreen() {
             renderItem={({ item }) => (
               <BookingCard
                 booking={item}
-                onPress={() => router.push(`/booking/track/${item.bookingId}`)}
+                onPress={() => openBookingDetails(item.bookingId)}
                 onCancel={() => handleCancelBooking(item.bookingId)}
               />
             )}

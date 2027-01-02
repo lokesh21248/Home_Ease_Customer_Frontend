@@ -81,6 +81,8 @@ export default function TrackingScreen() {
   const [isRatingModalVisible, setIsRatingModalVisible] = useState(false);
   const [hasShownRating, setHasShownRating] = useState(false);
   const [extensionActionId, setExtensionActionId] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const cancelInFlightRef = useRef(false);
 
   useEffect(() => {
     if (booking?.status === 'COMPLETED' && !hasShownRating) {
@@ -411,6 +413,7 @@ export default function TrackingScreen() {
     lastUpdateTimestamp,
   } = useLiveTracking({
     bookingId: id,
+    bookingType: booking?.bookingType,
     status: booking?.status,
     workerId: booking?.workerId,
     enabled: trackingEnabled,
@@ -512,7 +515,11 @@ export default function TrackingScreen() {
   };
 
   const handleCancelBooking = () => {
-    if (!id) return;
+    if (!id || cancelInFlightRef.current || isCancelling) return;
+
+    if (booking?.status === 'CANCELLED') {
+      return;
+    }
 
     if (booking?.status === 'IN_PROGRESS') {
       Alert.alert(
@@ -543,6 +550,9 @@ export default function TrackingScreen() {
           text: 'Yes, Cancel',
           style: 'destructive',
           onPress: async () => {
+            if (cancelInFlightRef.current) return;
+            cancelInFlightRef.current = true;
+            setIsCancelling(true);
             // Instantly stop client-side live tracking and abort any pending location/route polling
             TrackingLifecycleManager.getInstance().stopTracking(id, 'CANCELLED');
 
@@ -552,14 +562,14 @@ export default function TrackingScreen() {
                 ? {
                     ...prev,
                     status: 'CANCELLED',
-                    cancellationReason: 'Customer cancelled request from tracking screen',
+                    cancellationReason: 'Customer cancelled request from booking details',
                   }
                 : null
             );
 
             try {
-              await bookingApi.cancelBooking(id, 'Customer cancelled request from tracking screen');
-              await fetchBooking();
+              await bookingApi.cancelBooking(id, 'Customer cancelled request from booking details');
+              await fetchBooking(true);
             } catch (err: any) {
               const msg = err?.message || '';
               if (
@@ -572,11 +582,14 @@ export default function TrackingScreen() {
                 msg.includes('StaleObject')
               ) {
                 // Booking was successfully cancelled or state was modified concurrently
-                await fetchBooking();
+                await fetchBooking(true);
               } else {
                 Alert.alert('Cancellation Notice', 'Cancellation requested. Refreshing booking status...');
-                await fetchBooking();
+                await fetchBooking(true);
               }
+            } finally {
+              cancelInFlightRef.current = false;
+              setIsCancelling(false);
             }
           },
         },
@@ -690,6 +703,61 @@ export default function TrackingScreen() {
         };
     }
   }, [booking, bookingError, hasPartnerLocation, isGpsStale, etaText, etaSeconds, routeNotice, trackingStatusLabel, isLiveConnected]);
+
+  // =========================================================================
+  // 0. LOADING / UNKNOWN-TYPE GUARD: Never briefly render Live Tracking before
+  //    the authoritative booking record and bookingType are loaded.
+  // =========================================================================
+  if (!booking) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top }]}>
+        <StatusBar style="dark" />
+        <View style={styles.header}>
+          <Pressable
+            style={styles.backBtn}
+            onPress={() => router.replace('/(tabs)/bookings')}
+            accessibilityLabel="Go back"
+            hitSlop={8}
+          >
+            <Ionicons name="arrow-back" size={22} color={Colors.textPrimary} />
+          </Pressable>
+          <View style={styles.headerCenter}>
+            <Text style={styles.headerTitle}>Booking Details</Text>
+            <Text style={styles.headerSub} numberOfLines={1}>
+              {id ? `#${id.substring(0, 8).toUpperCase()}` : ''}
+            </Text>
+          </View>
+          <View style={{ width: 36 }} />
+        </View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 }}>
+          {bookingError ? (
+            <>
+              <Ionicons name="alert-circle-outline" size={44} color="#DC2626" />
+              <Text style={{ fontSize: 16, fontWeight: '700', color: Colors.textPrimary, textAlign: 'center' }}>
+                Could not load booking
+              </Text>
+              <Text style={{ fontSize: 14, color: Colors.textSecondary, textAlign: 'center' }}>
+                {bookingError}
+              </Text>
+              <Pressable
+                style={[styles.primaryActionButton, { marginTop: 8, paddingHorizontal: 24 }]}
+                onPress={() => void fetchBooking(true)}
+              >
+                <Text style={styles.primaryActionText}>Retry</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <ActivityIndicator size="large" color="#2563EB" />
+              <Text style={{ fontSize: 14, color: Colors.textSecondary }}>
+                Loading booking details…
+              </Text>
+            </>
+          )}
+        </View>
+      </View>
+    );
+  }
 
   // =========================================================================
   // 1. CANCELLED STATE: No live tracking map. Clean status with refund info.
