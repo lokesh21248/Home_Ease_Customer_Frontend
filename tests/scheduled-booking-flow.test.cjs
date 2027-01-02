@@ -57,12 +57,15 @@ test('summary.tsx separates 409 slot conflicts from PRICING_VERSION_MISMATCH and
   assert.ok(!src.includes("const slotText = cart.selectedSlot?.time || '09:00 AM - 10:00 AM'"), 'must not invent default slot');
 });
 
-test('success.tsx shows worker name/phone and hides tracking buttons for SCHEDULED bookings', () => {
+test('success.tsx shows worker name/phone, View Details, Cancel Booking, and hides Track Service for SCHEDULED bookings', () => {
   const src = read('app/booking/success.tsx');
-  assert.ok(src.includes("const isScheduled = effectiveType === 'SCHEDULED'"));
+  assert.ok(src.includes("const isScheduled = backendType === 'SCHEDULED' || (!backendType && paramType === 'SCHEDULED')"));
   assert.ok(src.includes('Assigned Partner'));
   assert.ok(src.includes('effectiveWorkerPhone'));
+  assert.ok(src.includes('View Details'));
+  assert.ok(src.includes('Cancel Booking'));
   assert.ok(src.includes('View My Bookings'));
+  assert.ok(src.includes('bookingApi.cancelBooking('));
 });
 
 test('track/[id].tsx disables GPS and live tracking strictly for SCHEDULED bookings while preserving INSTANT', () => {
@@ -118,8 +121,10 @@ test('Scheduled bookings never flash GoogleMapTracker, block useLiveTracking & T
   assert.match(tlm, /String\(bookingType \|\| ''\)\.trim\(\)\.toUpperCase\(\) === 'SCHEDULED'/);
 
   const success = read('app/booking/success.tsx');
-  assert.match(success, /const isInstant = !hydrating && effectiveType === 'INSTANT'/);
+  assert.match(success, /const isInstant = !hydrating && backendType === 'INSTANT' && !isScheduled/);
+  assert.match(success, /bookingApi\s*\.getBookingById\(params\.bookingId\)/, 'success.tsx must always verify bookingType from backend');
   assert.ok(!success.includes("params.bookingType || 'INSTANT'"), 'success.tsx must not default missing bookingType to INSTANT');
+  assert.ok(!success.includes('if (!params.workerName || !params.bookingType)'), 'success.tsx must not skip backend fetch when nav params are present');
 
   const recent = read('src/components/home/HomeRecentBookings.tsx');
   assert.match(recent, /item\.status === 'CONFIRMED'/);

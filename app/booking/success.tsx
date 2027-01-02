@@ -14,6 +14,8 @@ import {
   Animated,
   ScrollView,
   Linking,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -40,7 +42,8 @@ export default function BookingSuccessScreen() {
   }>();
 
   const [fetchedBooking, setFetchedBooking] = useState<Booking | null>(null);
-  const [hydrating, setHydrating] = useState(Boolean(params.bookingId && !params.bookingType));
+  const [hydrating, setHydrating] = useState(Boolean(params.bookingId));
+  const [isCancelling, setIsCancelling] = useState(false);
   const scaleAnim = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -61,28 +64,36 @@ export default function BookingSuccessScreen() {
   }, [scaleAnim, fadeAnim]);
 
   useEffect(() => {
-    if (!params.bookingId) return;
-    // Hydrate real booking details if navigated via deep link or missing worker info
-    if (!params.workerName || !params.bookingType) {
-      bookingApi
-        .getBookingById(params.bookingId)
-        .then((data) => {
-          if (data?.bookingId === params.bookingId) {
-            setFetchedBooking(data);
-          }
-        })
-        .catch(() => {})
-        .finally(() => setHydrating(false));
-    } else {
+    if (!params.bookingId) {
       setHydrating(false);
+      return;
     }
-  }, [params.bookingId, params.workerName, params.bookingType]);
+    let active = true;
+    // Always fetch the authoritative booking from the backend so Track Service visibility
+    // is determined by the persisted bookingType, never by navigation params alone.
+    setHydrating(true);
+    bookingApi
+      .getBookingById(params.bookingId)
+      .then((data) => {
+        if (active && data?.bookingId === params.bookingId) {
+          setFetchedBooking(data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setHydrating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [params.bookingId]);
 
-  const effectiveType = String(
-    fetchedBooking?.bookingType || params.bookingType || ''
-  ).trim().toUpperCase();
-  const isScheduled = effectiveType === 'SCHEDULED';
-  const isInstant = !hydrating && effectiveType === 'INSTANT';
+  const backendType = String(fetchedBooking?.bookingType || '').trim().toUpperCase();
+  const paramType = String(params.bookingType || '').trim().toUpperCase();
+  // Fail closed: SCHEDULED wins if either backend or param marks it scheduled;
+  // Track Service / INSTANT CTAs appear ONLY when the backend explicitly returns INSTANT.
+  const isScheduled = backendType === 'SCHEDULED' || (!backendType && paramType === 'SCHEDULED');
+  const isInstant = !hydrating && backendType === 'INSTANT' && !isScheduled;
   const effectiveServiceName =
     fetchedBooking?.serviceName || params.serviceName || 'Home Service';
   const effectiveWorkerName = fetchedBooking?.workerName || params.workerName || '';
@@ -93,7 +104,53 @@ export default function BookingSuccessScreen() {
     params.address ||
     '';
   const effectiveScheduledAt = fetchedBooking?.scheduledAt || params.scheduledAt || '';
-  const effectiveStatus = fetchedBooking?.status || params.bookingStatus || 'CONFIRMED';
+  const effectiveStatus = String(fetchedBooking?.status || params.bookingStatus || 'CONFIRMED').toUpperCase();
+  const canCancelScheduled =
+    isScheduled &&
+    Boolean(params.bookingId) &&
+    effectiveStatus !== 'CANCELLED' &&
+    effectiveStatus !== 'COMPLETED' &&
+    effectiveStatus !== 'IN_PROGRESS';
+
+  const handleCancelScheduledBooking = () => {
+    if (!params.bookingId || isCancelling) return;
+    Alert.alert(
+      'Cancel Scheduled Booking',
+      'Are you sure you want to cancel this scheduled appointment?',
+      [
+        { text: 'Keep Booking', style: 'cancel' },
+        {
+          text: 'Cancel Booking',
+          style: 'destructive',
+          onPress: async () => {
+            setIsCancelling(true);
+            try {
+              await bookingApi.cancelBooking(
+                params.bookingId as string,
+                'Cancelled by customer from booking confirmation'
+              );
+              setFetchedBooking((prev) => (prev ? { ...prev, status: 'CANCELLED' } : prev));
+              bookingApi
+                .getBookingById(params.bookingId as string)
+                .then((fresh) => {
+                  if (fresh?.bookingId === params.bookingId) {
+                    setFetchedBooking(fresh);
+                  }
+                })
+                .catch(() => {});
+            } catch (err: any) {
+              Alert.alert(
+                'Cancellation Failed',
+                err?.message || 'Unable to cancel this booking right now. Please try again.'
+              );
+            } finally {
+              setIsCancelling(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const formattedScheduledDate = (() => {
     if (params.scheduledDate) return params.scheduledDate;
@@ -224,7 +281,55 @@ export default function BookingSuccessScreen() {
 
       {/* Buttons */}
       <Animated.View style={[styles.bottomSection, { opacity: fadeAnim }]}>
-        {!isInstant ? (
+        {hydrating ? (
+          <View style={styles.hydratingRow}>
+            <ActivityIndicator size="small" color={Colors.primary} />
+            <Text style={styles.hydratingText}>Confirming booking details...</Text>
+          </View>
+        ) : isScheduled ? (
+          <>
+            <TouchableOpacity
+              style={styles.trackBtn}
+              onPress={() =>
+                router.push({
+                  pathname: '/booking/track/[id]',
+                  params: { id: params.bookingId ?? '', bookingType: 'SCHEDULED' },
+                })
+              }
+              activeOpacity={0.85}
+            >
+              <LinearGradient
+                colors={['#2563EB', '#1D4ED8']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.trackBtnGradient}
+              >
+                <Text style={styles.trackBtnText}>View Details</Text>
+              </LinearGradient>
+            </TouchableOpacity>
+
+            {canCancelScheduled ? (
+              <TouchableOpacity
+                style={[styles.detailsBtn, styles.cancelBtn]}
+                onPress={handleCancelScheduledBooking}
+                disabled={isCancelling}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.detailsBtnText, styles.cancelBtnText]}>
+                  {isCancelling ? 'Cancelling...' : 'Cancel Booking'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
+            <TouchableOpacity
+              style={styles.detailsBtn}
+              onPress={() => router.replace('/(tabs)/bookings')}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.detailsBtnText}>View My Bookings</Text>
+            </TouchableOpacity>
+          </>
+        ) : !isInstant ? (
           <TouchableOpacity
             style={styles.trackBtn}
             onPress={() => router.replace('/(tabs)/bookings')}
@@ -478,6 +583,25 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamily.bold,
     fontSize: Typography.fontSize.base,
     color: Colors.primary,
+  },
+  cancelBtn: {
+    borderColor: '#FCA5A5',
+    backgroundColor: '#FEF2F2',
+  },
+  cancelBtnText: {
+    color: '#DC2626',
+  },
+  hydratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+  },
+  hydratingText: {
+    fontFamily: Typography.fontFamily.medium,
+    fontSize: Typography.fontSize.base,
+    color: Colors.textSecondary,
   },
   homeBtn: {
     height: 44,
