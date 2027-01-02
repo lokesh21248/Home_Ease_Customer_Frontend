@@ -17,10 +17,7 @@ export function HomeRecentBookings() {
   const recentList = bookings.slice(0, 3);
 
   const handleBookingPress = (booking: Booking) => {
-    router.push({
-      pathname: '/booking/track/[id]',
-      params: { id: booking.bookingId, ...(booking.bookingType ? { bookingType: booking.bookingType } : {}) },
-    });
+    router.push(`/booking/track/${booking.bookingId}`);
   };
 
   return (
@@ -42,15 +39,10 @@ export function HomeRecentBookings() {
         contentContainerStyle={styles.scrollContent}
       >
         {recentList.map((item, index) => {
-          const isScheduled =
-            item.bookingType === 'SCHEDULED' ||
-            String(item.bookingType || '').trim().toUpperCase() === 'SCHEDULED';
           const isOngoing =
             item.status === 'SEARCHING' ||
-            item.status === 'CONFIRMED' ||
             item.status === 'ACCEPTED' ||
             item.status === 'ON_THE_WAY' ||
-            item.status === 'ARRIVED' ||
             item.status === 'IN_PROGRESS';
           const isLast = index === recentList.length - 1;
 
@@ -69,7 +61,7 @@ export function HomeRecentBookings() {
               <View style={styles.cardHeader}>
                 <View style={styles.iconCircle}>
                   <Ionicons
-                    name={isOngoing ? (isScheduled ? 'calendar-outline' : 'pulse-outline') : 'checkmark-done'}
+                    name={isOngoing ? 'pulse-outline' : 'checkmark-done'}
                     size={16}
                     color={isOngoing ? Colors.primary : Colors.success}
                   />
@@ -86,7 +78,7 @@ export function HomeRecentBookings() {
                       { color: isOngoing ? Colors.primary : Colors.success },
                     ]}
                   >
-                    {isOngoing ? (isScheduled ? 'Scheduled' : 'Active') : 'Completed'}
+                    {isOngoing ? 'Active' : 'Completed'}
                   </Text>
                 </View>
               </View>
@@ -103,7 +95,7 @@ export function HomeRecentBookings() {
                 <Text style={styles.priceText}>₹{item.totalAmount}</Text>
                 <Text style={styles.actionText}>
                   {isOngoing
-                    ? isScheduled
+                    ? item.bookingType === 'SCHEDULED'
                       ? 'View Details →'
                       : 'Track Live →'
                     : 'Rebook →'}
