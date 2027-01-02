@@ -103,8 +103,9 @@ export default function TrackingScreen() {
   const pollingRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const requestSequence = useRef(0);
 
-  const isScheduledBooking = booking?.bookingType === 'SCHEDULED';
-  const isInstantBooking = booking?.bookingType === 'INSTANT';
+  const normalizedBookingType = String(booking?.bookingType ?? '').trim().toUpperCase();
+  const isScheduledBooking = normalizedBookingType === 'SCHEDULED';
+  const isInstantBooking = normalizedBookingType === 'INSTANT';
 
   // 1. Foreground Customer Live Device GPS (STRICTLY INSTANT bookings only — never started for SCHEDULED)
   const {
@@ -387,9 +388,8 @@ export default function TrackingScreen() {
   // 3. Live Partner Travel Tracking (ONLY active for INSTANT bookings while partner is travelling)
   // Scheduled bookings NEVER initialize live tracking, GPS, WS tracking, ETA, or route requests.
   const trackingEnabled =
+    isInstantBooking &&
     !isScheduledBooking &&
-    booking?.bookingType !== 'SCHEDULED' &&
-    Boolean(booking?.bookingType) &&
     !!booking?.workerId &&
     (booking.status === 'ACCEPTED' ||
       booking.status === 'CONFIRMED' ||
@@ -411,6 +411,7 @@ export default function TrackingScreen() {
     lastUpdateTimestamp,
   } = useLiveTracking({
     bookingId: id,
+    bookingType: booking?.bookingType,
     status: booking?.status,
     workerId: booking?.workerId,
     enabled: trackingEnabled,
@@ -513,6 +514,10 @@ export default function TrackingScreen() {
 
   const handleCancelBooking = () => {
     if (!id) return;
+    if (booking?.status === 'CANCELLED') {
+      Alert.alert('Booking Already Cancelled', 'This booking has already been cancelled.');
+      return;
+    }
 
     if (booking?.status === 'IN_PROGRESS') {
       Alert.alert(
@@ -1161,6 +1166,25 @@ export default function TrackingScreen() {
     );
   }
 
+  // Do not render the instant live-tracking shell while booking type is still being fetched.
+  // This prevents a scheduled booking from briefly flashing a live map before its type is known.
+  if (!booking) {
+    return (
+      <View style={[styles.container, { paddingTop: insets.top, justifyContent: 'center', alignItems: 'center' }]}>
+        <StatusBar style="dark" />
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={{ marginTop: 12, color: Colors.textSecondary }}>
+          {bookingError || 'Loading booking details…'}
+        </Text>
+        {bookingError ? (
+          <Pressable style={styles.primaryActionButton} onPress={() => void fetchBooking(true)}>
+            <Text style={styles.primaryActionText}>Retry</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+
   // =========================================================================
   // 4. IN_PROGRESS STATE: Service is underway inside customer premises.
   // =========================================================================
@@ -1495,14 +1519,16 @@ export default function TrackingScreen() {
           </View>
 
           <View style={styles.terminalActionsWrap}>
-            <Pressable
-              style={[styles.secondaryActionButton, { borderColor: '#FCA5A5' }]}
-              onPress={handleCancelBooking}
-              accessibilityRole="button"
-            >
-              <Ionicons name="close-circle-outline" size={18} color="#DC2626" />
-              <Text style={[styles.secondaryActionText, { color: '#DC2626' }]}>Cancel Booking</Text>
-            </Pressable>
+            {booking.status !== 'CANCELLED' && booking.status !== 'COMPLETED' ? (
+              <Pressable
+                style={[styles.secondaryActionButton, { borderColor: '#FCA5A5' }]}
+                onPress={handleCancelBooking}
+                accessibilityRole="button"
+              >
+                <Ionicons name="close-circle-outline" size={18} color="#DC2626" />
+                <Text style={[styles.secondaryActionText, { color: '#DC2626' }]}>Cancel Booking</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               style={styles.primaryActionButton}
               onPress={() => router.replace('/(tabs)/bookings')}
