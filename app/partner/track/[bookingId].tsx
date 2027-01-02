@@ -136,14 +136,12 @@ export default function PartnerBroadcasterScreen() {
   const customerLng = hasValidCustomerCoords ? numCustomerLng : undefined;
   const hasDestination = hasValidCustomerCoords;
   const customerAddress = booking?.userLocation || 'Customer Location';
-  const isScheduledBooking =
-    String(booking?.bookingType || '').trim().toUpperCase() === 'SCHEDULED';
   const isAssignedToCurrentUser = !!userId && booking?.workerId === userId;
   const isActiveBooking =
     booking?.status === 'ACCEPTED' ||
     booking?.status === 'ON_THE_WAY' ||
     booking?.status === 'IN_PROGRESS';
-  const canBroadcast = !isScheduledBooking && isAssignedToCurrentUser && isActiveBooking && hasDestination;
+  const canBroadcast = isAssignedToCurrentUser && isActiveBooking && hasDestination;
 
   const handleToggleBroadcast = async () => {
     if (isBroadcasting) {
@@ -340,17 +338,7 @@ export default function PartnerBroadcasterScreen() {
       </View>
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        {isScheduledBooking ? (
-          <View style={{ padding: 20, backgroundColor: '#EFF6FF', borderRadius: 16, marginBottom: 16 }}>
-            <Text style={{ fontSize: 16, fontWeight: '700', color: '#1E3A8A', marginBottom: 6 }}>
-              Live Tracking Disabled for Scheduled Bookings
-            </Text>
-            <Text style={{ fontSize: 14, color: '#334155', lineHeight: 20 }}>
-              Scheduled appointments do not use live GPS broadcasting. Arrive at the scheduled slot and verify the arrival PIN at the customer&apos;s doorstep.
-            </Text>
-          </View>
-        ) : (
-        /* Map Preview */
+        {/* Map Preview */}
         <View style={styles.mapContainer}>
           <GoogleMapTracker
             destLat={customerLat}
@@ -368,7 +356,6 @@ export default function PartnerBroadcasterScreen() {
             style={styles.map}
           />
         </View>
-        )}
 
         {/* Action Toggle Card */}
         <View style={styles.card}>

@@ -56,15 +56,8 @@ export class TrackingLifecycleManager {
    * STRICT: ONLY true during travel stage (ON_THE_WAY or ACCEPTED/CONFIRMED before arrival).
    * ALWAYS returns FALSE once ARRIVED, IN_PROGRESS, COMPLETED, or CANCELLED.
    */
-  public isTravelTrackingAuthorized(
-    bookingId?: string,
-    bookingStatus?: string,
-    bookingType?: string
-  ): boolean {
+  public isTravelTrackingAuthorized(bookingId?: string, bookingStatus?: string): boolean {
     if (!bookingId) return false;
-    if (String(bookingType || '').trim().toUpperCase() === 'SCHEDULED') {
-      return false;
-    }
 
     // Check cached state
     const cachedState = this.sessionStates.get(bookingId);
