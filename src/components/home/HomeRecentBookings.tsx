@@ -8,6 +8,7 @@ import { Booking } from '../../api/client';
 
 export function HomeRecentBookings() {
   const { data: bookings = [] } = useMyBookings();
+  const lastNavRef = React.useRef<{ id: string; at: number } | null>(null);
 
   if (!bookings || bookings.length === 0) {
     return null;
@@ -17,6 +18,11 @@ export function HomeRecentBookings() {
   const recentList = bookings.slice(0, 3);
 
   const handleBookingPress = (booking: Booking) => {
+    const now = Date.now();
+    if (lastNavRef.current && lastNavRef.current.id === booking.bookingId && now - lastNavRef.current.at < 700) {
+      return;
+    }
+    lastNavRef.current = { id: booking.bookingId, at: now };
     router.push(`/booking/track/${booking.bookingId}`);
   };
 
@@ -39,12 +45,35 @@ export function HomeRecentBookings() {
         contentContainerStyle={styles.scrollContent}
       >
         {recentList.map((item, index) => {
+          const isCancelled = item.status === 'CANCELLED';
+          const isCompleted = item.status === 'COMPLETED';
           const isOngoing =
-            item.status === 'SEARCHING' ||
-            item.status === 'ACCEPTED' ||
-            item.status === 'ON_THE_WAY' ||
-            item.status === 'IN_PROGRESS';
+            !isCancelled &&
+            !isCompleted &&
+            (item.status === 'SEARCHING' ||
+              item.status === 'CONFIRMED' ||
+              item.status === 'ACCEPTED' ||
+              item.status === 'ON_THE_WAY' ||
+              item.status === 'ARRIVED' ||
+              item.status === 'IN_PROGRESS');
           const isLast = index === recentList.length - 1;
+          const badgeBg = isCancelled
+            ? '#FEE2E2'
+            : isOngoing
+              ? Colors.primaryFade
+              : Colors.successLight;
+          const badgeFg = isCancelled
+            ? '#DC2626'
+            : isOngoing
+              ? Colors.primary
+              : Colors.success;
+          const badgeLabel = isCancelled
+            ? 'Cancelled'
+            : isOngoing
+              ? item.bookingType === 'SCHEDULED'
+                ? 'Scheduled'
+                : 'Active'
+              : 'Completed';
 
           return (
             <Pressable
@@ -61,24 +90,22 @@ export function HomeRecentBookings() {
               <View style={styles.cardHeader}>
                 <View style={styles.iconCircle}>
                   <Ionicons
-                    name={isOngoing ? 'pulse-outline' : 'checkmark-done'}
+                    name={
+                      isCancelled
+                        ? 'close-circle-outline'
+                        : isOngoing
+                          ? item.bookingType === 'SCHEDULED'
+                            ? 'calendar-outline'
+                            : 'pulse-outline'
+                          : 'checkmark-done'
+                    }
                     size={16}
-                    color={isOngoing ? Colors.primary : Colors.success}
+                    color={badgeFg}
                   />
                 </View>
-                <View
-                  style={[
-                    styles.statusPill,
-                    { backgroundColor: isOngoing ? Colors.primaryFade : Colors.successLight },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.statusPillText,
-                      { color: isOngoing ? Colors.primary : Colors.success },
-                    ]}
-                  >
-                    {isOngoing ? 'Active' : 'Completed'}
+                <View style={[styles.statusPill, { backgroundColor: badgeBg }]}>
+                  <Text style={[styles.statusPillText, { color: badgeFg }]}>
+                    {badgeLabel}
                   </Text>
                 </View>
               </View>
@@ -94,11 +121,13 @@ export function HomeRecentBookings() {
               <View style={styles.cardFooter}>
                 <Text style={styles.priceText}>₹{item.totalAmount}</Text>
                 <Text style={styles.actionText}>
-                  {isOngoing
-                    ? item.bookingType === 'SCHEDULED'
-                      ? 'View Details →'
-                      : 'Track Live →'
-                    : 'Rebook →'}
+                  {isCancelled
+                    ? 'View Details →'
+                    : isOngoing
+                      ? item.bookingType === 'INSTANT'
+                        ? 'Track Live →'
+                        : 'View Details →'
+                      : 'View Details →'}
                 </Text>
               </View>
             </Pressable>
