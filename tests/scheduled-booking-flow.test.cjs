@@ -57,12 +57,15 @@ test('summary.tsx separates 409 slot conflicts from PRICING_VERSION_MISMATCH and
   assert.ok(!src.includes("const slotText = cart.selectedSlot?.time || '09:00 AM - 10:00 AM'"), 'must not invent default slot');
 });
 
-test('success.tsx shows worker name/phone and hides tracking buttons for SCHEDULED bookings', () => {
+test('success.tsx shows worker name/phone, View Details, Cancel Booking, and hides Track Service for SCHEDULED bookings', () => {
   const src = read('app/booking/success.tsx');
-  assert.ok(src.includes("const isScheduled = effectiveType === 'SCHEDULED'"));
+  assert.ok(src.includes("const isScheduled = backendType === 'SCHEDULED' || (!backendType && paramType === 'SCHEDULED')"));
   assert.ok(src.includes('Assigned Partner'));
   assert.ok(src.includes('effectiveWorkerPhone'));
+  assert.ok(src.includes('View Details'));
+  assert.ok(src.includes('Cancel Booking'));
   assert.ok(src.includes('View My Bookings'));
+  assert.ok(src.includes('bookingApi.cancelBooking('));
 });
 
 test('track/[id].tsx disables GPS and live tracking strictly for SCHEDULED bookings while preserving INSTANT', () => {
@@ -97,4 +100,37 @@ test('Customer scheduled flow passes holdId/lockToken in validate, awaits releas
 
   const success = read('app/booking/success.tsx');
   assert.match(success, /timeZone:\s*'Asia\/Kolkata'/);
+});
+
+test('Scheduled bookings never flash GoogleMapTracker, block useLiveTracking & TrackingLifecycleManager, and fix success/HomeRecent/partner leaks', () => {
+  const track = read('app/booking/track/[id].tsx');
+  const loadingIdx = track.indexOf('if (!booking) {');
+  const mapIdx = track.indexOf('<GoogleMapTracker');
+  assert.ok(loadingIdx > 0 && loadingIdx < mapIdx, 'track/[id].tsx must render loading/error guard before GoogleMapTracker');
+  assert.match(track, /isInstantBooking\s*&&\s*!isScheduledBooking/, 'trackingEnabled must require positive isInstantBooking');
+  assert.match(track, /bookingType:\s*booking\?\.bookingType \?\? params\.bookingType/, 'useLiveTracking must receive bookingType');
+  assert.match(track, /This scheduled appointment has been cancelled/, 'cancelled scheduled copy must not mention road tracking');
+
+  const hook = read('src/hooks/useLiveTracking.ts');
+  assert.match(hook, /bookingType\?:\s*string \| null/);
+  assert.match(hook, /isScheduledBookingType\s*=\s*String\(bookingType \|\| ''\)\.trim\(\)\.toUpperCase\(\) === 'SCHEDULED'/);
+  assert.match(hook, /effectiveEnabled\s*=\s*Boolean\(enabled\) && !isScheduledBookingType/);
+
+  const tlm = read('src/services/TrackingLifecycleManager.ts');
+  assert.match(tlm, /bookingType\?:\s*string/);
+  assert.match(tlm, /String\(bookingType \|\| ''\)\.trim\(\)\.toUpperCase\(\) === 'SCHEDULED'/);
+
+  const success = read('app/booking/success.tsx');
+  assert.match(success, /const isInstant = !hydrating && backendType === 'INSTANT' && !isScheduled/);
+  assert.match(success, /bookingApi\s*\.getBookingById\(params\.bookingId\)/, 'success.tsx must always verify bookingType from backend');
+  assert.ok(!success.includes("params.bookingType || 'INSTANT'"), 'success.tsx must not default missing bookingType to INSTANT');
+  assert.ok(!success.includes('if (!params.workerName || !params.bookingType)'), 'success.tsx must not skip backend fetch when nav params are present');
+
+  const recent = read('src/components/home/HomeRecentBookings.tsx');
+  assert.match(recent, /item\.status === 'CONFIRMED'/);
+  assert.match(recent, /isScheduled \? 'Scheduled' : 'Active'/);
+
+  const partnerTrack = read('app/partner/track/[bookingId].tsx');
+  assert.match(partnerTrack, /!isScheduledBooking && isAssignedToCurrentUser/);
+  assert.match(partnerTrack, /Live Tracking Disabled for Scheduled Bookings/);
 });
